@@ -152,3 +152,30 @@ requested by the fixture. Windows/Linux native notifications and tray,
 notarization, license-compliant public binaries, real cross-network
 acceptance and independent security review remain open. No production
 profile was modified.
+
+
+## Alpha 8 account manager and local installer — 2026-11-29
+
+Functional commit 9441a81 and packaging commit c873638. All 39 Flutter
+tests, full Go race suite, vet, module verification and CLI regression
+passed. The separately signed native Mac fixture passed real chat,
+file consent/export, tray and background handling and A-to-B-to-A
+switching of two independently encrypted real accounts, with separate
+network/notification policies and verified old-child termination.
+Widget tests covered draft/history isolation, cancellation, waiting
+for old process shutdown and remembered identity mismatch.
+
+Local Apple Silicon Release candidate:
+release-candidates/rc-c873638e6e62/. The DMG, ZIP, source archive and
+standalone CLI were built, signed ad hoc and checksummed. The image
+passed hdiutil verify, read-only mount, application deep signature and
+bundled helper hash checks. The embedded sandbox-inheriting helper is
+not a standalone executable; the independent CLI version was tested.
+The notice inventory includes 116 Go modules, 64 Dart runtime packages
+and SDK/bundled Flutter notices, with no missing notices in the inventory.
+This is not a legal redistribution clearance. Third-party source/license
+obligations and asset notices still require review. No Developer ID
+Application identity was available; no notarization, public installer
+or production profile modifications were performed. CI configuration
+was added with pinned tools and review candidates; remote CI acceptance
+is not yet established. Public release remains source-only.

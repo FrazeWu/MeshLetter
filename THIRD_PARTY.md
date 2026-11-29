@@ -12,5 +12,9 @@ their license and copyright notices.
 Flutter-generated platform scaffolding and icons originate from Flutter
 templates (Flutter BSD 3-Clause license; see licenses/flutter.txt).
 This repository does not vendor the Go or Flutter dependency trees.
-A complete dependency and bundled-asset license review is still required
-before publishing compiled binaries; this preview distributes source only.
+The local macOS candidate build collects notices from exact Go build
+modules, Dart runtime packages, the SDKs and bundled Flutter notices,
+with a versioned inventory and source archive. Collection is not a
+legal redistribution determination. Review all applicable terms,
+source availability obligations and bundled assets before publishing
+compiled binaries; public previews remain source-only.
