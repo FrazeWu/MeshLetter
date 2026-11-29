@@ -1,0 +1,79 @@
+name: Verify and build local candidates
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: go-core/go.sum
+      - name: Core tests and CLI acceptance
+        working-directory: go-core
+        run: |
+          go mod download
+          go mod verify
+          go vet ./...
+          go test -race ./...
+          go build -trimpath -o "$RUNNER_TEMP/meshletter" .
+          python3 -u tests/terminal_smoke.py "$RUNNER_TEMP/meshletter"
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: go-core/go.sum
+      - name: Verify and install pinned Flutter
+        run: python3 clients/go_flutter/tool/install_ci_flutter.py
+      - name: Core and Flutter dependencies
+        run: |
+          (cd go-core && go mod download && go mod verify && go build -trimpath -o "$RUNNER_TEMP/meshletter" .)
+          (cd clients/go_flutter && flutter pub get && flutter analyze --no-pub)
+      - name: Tests
+        working-directory: clients/go_flutter
+        env:
+          P2PCHAT_GO_BIN: ${{ runner.temp }}/meshletter
+        run: flutter test --no-pub
+      - name: Verify version agreement and build candidate
+        if: github.event_name != 'pull_request'
+        working-directory: clients/go_flutter
+        run: |
+          version=$("$RUNNER_TEMP/meshletter" --version)
+          if [ "${GITHUB_REF_TYPE:-}" = tag ]; then test "$version" = "$GITHUB_REF_NAME"; fi
+          test -z "$(git status --porcelain)"
+          ./tool/package_macos_candidate.sh
+      - name: Store non-notarized candidate for review
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: MeshLetter-macOS-local-candidate
+          path: |
+            release-candidates/rc-*/*.dmg
+            release-candidates/rc-*/*.zip
+            release-candidates/rc-*/*.tar.gz
+            release-candidates/rc-*/ThirdParty/
+            release-candidates/rc-*/meshletter
+            release-candidates/rc-*/SHA256SUMS
+            release-candidates/rc-*/source-commit.txt
+            release-candidates/rc-*/INSTALL.txt
+          if-no-files-found: error
+          retention-days: 7
