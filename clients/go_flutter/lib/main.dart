@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'go_rpc.dart';
+import 'invite_ui.dart';
 import 'chat_ui.dart';
 import 'network_ui.dart';
 import 'release_version.dart';
@@ -718,7 +719,7 @@ class _ChatScreenState extends State<ChatScreen>
     await _refresh();
   });
 
-  Future<String?> _readInvite() async {
+  Future<String?> _readInvite({bool targetOnly = false}) async {
     final c = TextEditingController();
     String? error;
     var loading = false;
@@ -727,7 +728,7 @@ class _ChatScreenState extends State<ChatScreen>
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, update) => AlertDialog(
-          title: const Text('导入签名邀请'),
+          title: Text(targetOnly ? '添加好友' : '导入名片或签名邀请'),
           scrollable: true,
           content: SizedBox(
             width: 520,
@@ -735,15 +736,19 @@ class _ChatScreenState extends State<ChatScreen>
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('粘贴邀请代码，或打开对方发送的 .p2pchat 邀请文件。只导入已通过可信渠道核验身份的邀请。'),
+                Text(
+                  targetOnly
+                      ? '粘贴对方账户名片或完整账户 ID，或者导入名片二维码图片。名片本身不授予聊天权限。'
+                      : '粘贴名片、邀请链接或完整邀请代码，也可导入二维码图片和邀请文件。核对身份后再批准。',
+                ),
                 const SizedBox(height: 16),
                 TextField(
                   controller: c,
                   minLines: 3,
                   maxLines: 5,
                   maxLength: _inviteMaxBytes,
-                  decoration: const InputDecoration(
-                    labelText: '邀请代码',
+                  decoration: InputDecoration(
+                    labelText: targetOnly ? '对方名片或账户 ID' : '邀请代码',
                     counterText: '',
                   ),
                 ),
@@ -775,6 +780,30 @@ class _ChatScreenState extends State<ChatScreen>
                                 if (ctx.mounted) {
                                   update(() => error = e.toString());
                                 }
+                              }
+                            },
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.qr_code_scanner),
+                      label: const Text('导入二维码图片'),
+                      onPressed: loading
+                          ? null
+                          : () async {
+                              update(() {
+                                loading = true;
+                                error = null;
+                              });
+                              try {
+                                final text = await chooseInviteQr();
+                                if (ctx.mounted && text != null) {
+                                  update(() => c.text = text);
+                                }
+                              } catch (e) {
+                                if (ctx.mounted) {
+                                  update(() => error = e.toString());
+                                }
+                              } finally {
+                                if (ctx.mounted) update(() => loading = false);
                               }
                             },
                     ),
@@ -841,14 +870,22 @@ class _ChatScreenState extends State<ChatScreen>
                   ? null
                   : () {
                       final code = c.text.trim();
-                      if (!code.startsWith('p2pchat:v1:') ||
+                      if (code.isEmpty ||
+                          (!targetOnly &&
+                              !isSignedInvitation(code) &&
+                              !isContactCard(code)) ||
+                          (targetOnly && isSignedInvitation(code)) ||
                           utf8.encode(code).length > _inviteMaxBytes) {
-                        update(() => error = '不是有效的 MeshLetter 签名邀请代码。');
+                        update(
+                          () => error = targetOnly
+                              ? '请输入对方名片或账户 ID。'
+                              : '不是有效的 MeshLetter 名片或签名邀请。',
+                        );
                         return;
                       }
                       Navigator.pop(ctx, code);
                     },
-              child: const Text('检查邀请'),
+              child: Text(targetOnly ? '核对对方身份' : '检查邀请'),
             ),
           ],
         ),
@@ -863,8 +900,18 @@ class _ChatScreenState extends State<ChatScreen>
   Future<void> _shareInvite(
     String title,
     String code,
-    String description,
-  ) async {
+    String description, {
+    bool contact = false,
+  }) async {
+    if (!mounted) return;
+    String link = code;
+    if (!contact) {
+      try {
+        link = await _call('invite_link', {'contact': code}) as String;
+      } catch (_) {
+        /* Full signed code is still available. */
+      }
+    }
     if (!mounted) return;
     String? status;
     bool saving = false;
@@ -882,10 +929,16 @@ class _ChatScreenState extends State<ChatScreen>
               children: [
                 Text(description),
                 const SizedBox(height: 16),
-                const Text('邀请包含签名身份和授权关系，不含密码或私钥。请只分享给预期接收方。'),
+                Text(
+                  contact
+                      ? '名片只包含账户 ID，不是好友授权。请通过可信渠道核验身份。'
+                      : '邀请包含签名身份和授权关系，不含密码或私钥。请只分享给预期接收方。',
+                ),
                 const SizedBox(height: 12),
+                InviteQr(text: link),
+                const SizedBox(height: 8),
                 SelectableText(
-                  code.length > 100 ? '${code.substring(0, 100)}…' : code,
+                  link.length > 100 ? '${link.substring(0, 100)}…' : link,
                 ),
                 if (status != null)
                   Padding(
@@ -896,44 +949,103 @@ class _ChatScreenState extends State<ChatScreen>
             ),
           ),
           actions: [
+            if (contact)
+              TextButton(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        try {
+                          await Clipboard.setData(
+                            ClipboardData(
+                              text: code.substring(contactCardPrefix.length),
+                            ),
+                          );
+                          if (ctx.mounted) update(() => status = '账户 ID 已复制');
+                        } catch (e) {
+                          if (ctx.mounted) update(() => status = e.toString());
+                        }
+                      },
+                child: const Text('复制账户 ID'),
+              ),
+
             TextButton.icon(
               onPressed: saving
                   ? null
                   : () async {
                       try {
-                        await Clipboard.setData(ClipboardData(text: code));
-                        if (ctx.mounted) update(() => status = '完整邀请已复制');
+                        await Clipboard.setData(ClipboardData(text: link));
+                        if (ctx.mounted) {
+                          update(
+                            () => status = contact ? '名片链接已复制' : '完整邀请链接已复制',
+                          );
+                        }
                       } catch (e) {
                         if (ctx.mounted) update(() => status = e.toString());
                       }
                     },
-              icon: const Icon(Icons.copy),
-              label: const Text('复制完整邀请'),
+              icon: const Icon(Icons.link),
+              label: Text(contact ? '复制名片链接' : '复制邀请链接'),
             ),
-            TextButton.icon(
-              onPressed: saving
-                  ? null
-                  : () async {
-                      update(() => saving = true);
-                      try {
-                        final location = await getSaveLocation(
-                          suggestedName: 'p2pchat-invite.p2pchat',
-                        );
-                        if (location != null) {
-                          final file = File(location.path);
-                          await file.create(exclusive: true);
-                          await file.writeAsString(code, flush: true);
-                          if (ctx.mounted) update(() => status = '已保存邀请文件');
+            if (canShowInviteQr(link))
+              TextButton.icon(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        update(() => saving = true);
+                        try {
+                          final saved = await saveInviteQr(link);
+                          if (ctx.mounted && saved) {
+                            update(() => status = '二维码已保存');
+                          }
+                        } catch (e) {
+                          if (ctx.mounted) update(() => status = '保存失败：$e');
+                        } finally {
+                          if (ctx.mounted) update(() => saving = false);
                         }
-                      } catch (e) {
-                        if (ctx.mounted) update(() => status = '保存失败：$e');
-                      } finally {
-                        if (ctx.mounted) update(() => saving = false);
-                      }
-                    },
-              icon: const Icon(Icons.save_alt),
-              label: const Text('保存邀请文件'),
-            ),
+                      },
+                icon: const Icon(Icons.qr_code),
+                label: const Text('保存二维码'),
+              ),
+            if (!contact)
+              TextButton.icon(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        try {
+                          await Clipboard.setData(ClipboardData(text: code));
+                          if (ctx.mounted) update(() => status = '完整邀请已复制');
+                        } catch (e) {
+                          if (ctx.mounted) update(() => status = e.toString());
+                        }
+                      },
+                icon: const Icon(Icons.copy),
+                label: const Text('复制完整邀请'),
+              ),
+            if (!contact)
+              TextButton.icon(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        update(() => saving = true);
+                        try {
+                          final location = await getSaveLocation(
+                            suggestedName: 'p2pchat-invite.p2pchat',
+                          );
+                          if (location != null) {
+                            final file = File(location.path);
+                            await file.create(exclusive: true);
+                            await file.writeAsString(code, flush: true);
+                            if (ctx.mounted) update(() => status = '已保存邀请文件');
+                          }
+                        } catch (e) {
+                          if (ctx.mounted) update(() => status = '保存失败：$e');
+                        } finally {
+                          if (ctx.mounted) update(() => saving = false);
+                        }
+                      },
+                icon: const Icon(Icons.save_alt),
+                label: const Text('保存邀请文件'),
+              ),
             FilledButton(
               onPressed: saving ? null : () => Navigator.pop(ctx),
               child: const Text('完成'),
@@ -987,14 +1099,70 @@ class _ChatScreenState extends State<ChatScreen>
     return _call(op, {...args, 'password': password});
   }
 
-  Future<void> _createInvitation(String kind) async {
+  Future<void> _myContactCard() async {
+    final card = await _call('contact_link') as String;
+    await _shareInvite(
+      '我的账户名片',
+      card,
+      '让好友扫描或导入二维码、复制名片链接。对方核验账户身份后可生成指定给你的好友邀请。',
+      contact: true,
+    );
+  }
+
+  Future<String?> _verifiedContact(String raw) async {
+    final peer = await _call('contact_preview', {'contact': raw}) as String;
+    if (!mounted) return null;
+    bool verified = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Text('核对好友账户'),
+          scrollable: true,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('此名片不是签名授权。请在独立可信渠道核对完整账户 ID，确认后才生成定向好友邀请。'),
+              const SizedBox(height: 12),
+              SelectableText(peer),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: verified,
+                onChanged: (v) => update(() => verified = v == true),
+                title: const Text('已核对完整账户 ID'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: verified ? () => Navigator.pop(ctx, true) : null,
+              child: const Text('生成邀请'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return ok == true ? peer : null;
+  }
+
+  Future<void> _createInvitation(String kind, {String? target}) async {
     String? peer;
     String? label;
-    if (kind != 'registry') {
+    if (kind == 'friend') {
+      final raw = target ?? await _readInvite(targetOnly: true);
+      if (raw == null) return;
+      peer = await _verifiedContact(raw);
+      if (peer == null) return;
+    } else if (kind == 'pair') {
       peer = await _prompt(
-        kind == 'pair' ? '加入现有账户' : '生成好友邀请',
-        kind == 'pair' ? '已有账户 ID（从原设备获取）' : '对方完整账户 ID（从可信渠道获取）',
-        initial: kind == 'pair' ? _joinRoot.text.trim() : (_peer ?? ''),
+        '加入现有账户',
+        '已有账户 ID（从原设备获取）',
+        initial: _joinRoot.text.trim(),
       );
       if (peer == null || peer.isEmpty) return;
     }
@@ -1030,6 +1198,10 @@ class _ChatScreenState extends State<ChatScreen>
   Future<void> _importInvitation() async {
     final code = await _readInvite();
     if (code == null) return;
+    if (isContactCard(code)) {
+      await _createInvitation('friend', target: code);
+      return;
+    }
     final preview = _map(await _call('invite_preview', {'contact': code}));
     if (!mounted) return;
     final kind = preview['Kind'] as String;
@@ -1348,6 +1520,8 @@ class _ChatScreenState extends State<ChatScreen>
         await _manageDevices();
       case 'refresh_code':
         await _refreshRegistryInvitation();
+      case 'my_card':
+        await _myContactCard();
       case 'invite_import':
         await _importInvitation();
       case 'pair_code':
@@ -2568,6 +2742,11 @@ class _ChatScreenState extends State<ChatScreen>
             onPressed: _busy ? null : () => _deviceAction('invite_import'),
             icon: const Icon(Icons.person_add_alt),
             label: const Text('导入邀请开始聊天'),
+          ),
+          TextButton.icon(
+            onPressed: _busy ? null : () => _deviceAction('my_card'),
+            icon: const Icon(Icons.qr_code_2),
+            label: const Text('我的账户名片'),
           ),
           if (_managedAuthority)
             TextButton(
@@ -3904,15 +4083,9 @@ class _ChatScreenState extends State<ChatScreen>
               icon: const Icon(Icons.devices_other),
             ),
             IconButton(
-              tooltip: '复制我的账户 ID',
-              onPressed: () => Clipboard.setData(
-                ClipboardData(
-                  text:
-                      (_accountMode ? _deviceMode['Account'] : account['Peer'])
-                          as String,
-                ),
-              ),
-              icon: const Icon(Icons.fingerprint),
+              tooltip: '我的账户名片',
+              onPressed: _busy ? null : () => _deviceAction('my_card'),
+              icon: const Icon(Icons.qr_code_2),
             ),
             IconButton(
               tooltip: '退出登录',

@@ -127,6 +127,14 @@ class FakeEngine implements LocalEngine {
             .toList();
       case 'files':
         return fixtureFiles;
+      case 'contact_link':
+        return 'meshletter:contact:v1:fixture-account';
+      case 'contact_preview':
+        return 'friend-verified-fingerprint';
+      case 'invite_create':
+        return 'p2pchat:v1:fixture';
+      case 'invite_link':
+        return 'meshletter:invite:v1:fixture';
       case 'invite_preview':
         return {
           'Kind': 'mutual',
@@ -772,6 +780,66 @@ void main() {
       expect(validations, 0);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
+    },
+  );
+  testWidgets(
+    'account card displays QR and imported card needs confirmation before signing',
+    (tester) async {
+      final engine = FakeEngine();
+      Future<void> frame() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      await launch(tester, engine);
+      await tester.enterText(field('密码'), 'test-only-password');
+      await tester.tap(find.text('登录账户'));
+      await frame();
+      await tester.tap(find.byTooltip('我的账户名片'));
+      await frame();
+      expect(find.byKey(const ValueKey('invitation-qr')), findsOneWidget);
+      expect(find.text('复制名片链接'), findsOneWidget);
+      expect(find.text('保存二维码'), findsOneWidget);
+      await tester.tap(find.text('完成'));
+      await frame();
+      await tester.tap(find.text('导入邀请开始聊天'));
+      await frame();
+      await tester.enterText(field('邀请代码'), 'meshletter:contact:v1:fixture');
+      await tester.tap(find.text('检查邀请'));
+      await frame();
+      expect(find.text('核对好友账户'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '生成邀请'))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        engine.calls.where(
+          (c) => c.$1 == 'invite_create' || c.$1 == 'invite_apply',
+        ),
+        isEmpty,
+      );
+      await tester.tap(find.byType(CheckboxListTile));
+      await frame();
+      await tester.tap(find.text('生成邀请'));
+      await frame();
+      expect(find.text('确认账户密码'), findsOneWidget);
+      await tester.enterText(field('账户密码'), 'test-only-password');
+      await tester.tap(find.text('确认'));
+      await frame();
+      expect(find.byKey(const ValueKey('invitation-qr')), findsOneWidget);
+      expect(find.text('复制邀请链接'), findsOneWidget);
+      expect(
+        engine.calls.where((c) => c.$1 == 'invite_create').single.$2['peer'],
+        'friend-verified-fingerprint',
+      );
+      expect(engine.calls.where((c) => c.$1 == 'invite_apply'), isEmpty);
+      await tester.tap(find.text('完成'));
+      await frame();
+      await cleanup(tester);
     },
   );
 }

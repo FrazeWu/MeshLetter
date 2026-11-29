@@ -32,9 +32,12 @@ with tempfile.TemporaryDirectory(prefix="meshletter-terminal-") as tmp:
         return re.findall(r'p2pchat:v1:[A-Za-z0-9_-]+', out)[-1]
 
     ar, br = register(a, "alice"), register(b, "bob")
-    request = invitation(a, ["/invite " + br, pw])
+    card = re.search(r'meshletter:contact:v1:[A-Za-z0-9]+', run(b, ["/login", pw, "/my-card"])).group(0)
+    run(a, ["/login", pw, "/import " + card, "NO", "/contacts"])
+    request_out = run(a, ["/login", pw, "/import " + card, "YES", pw])
+    request = re.findall(r'meshletter:invite:v1:[A-Za-z0-9_-]+', request_out)[-1]
     run(b, ["/login", pw, "/import " + request, "NO", "/contacts"])
-    reply = invitation(b, ["/import " + request, "YES", pw])
+    reply = re.findall(r'meshletter:invite:v1:[A-Za-z0-9_-]+', run(b, ["/login", pw, "/import " + request, "YES", pw]))[-1]
     run(a, ["/login", pw, "/import " + reply, "YES"])
     out = run(a, ["/login", pw, "/use " + br, "/alias Research partner",
                   "/pin", "terminal fixture message", "/send /literal", "/history"])
@@ -47,4 +50,4 @@ with tempfile.TemporaryDirectory(prefix="meshletter-terminal-") as tmp:
     approved = invitation(a, ["/import " + pair, "YES", pw])
     out = run(d, ["/login", pw, "/import " + approved, "YES", "/id"])
     assert ar in out and '"DeviceCount": 2' in out
-    print("PASS interactive signed friendship, selected conversation, slash text, encrypted local nickname/pin, device association and pending-network refusal")
+    print("PASS interactive card and compressed-link signed friendship, selected conversation, slash text, encrypted local nickname/pin, device association and pending-network refusal")

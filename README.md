@@ -8,6 +8,18 @@ MeshLetter is an experimental, open-source, decentralized messaging application.
 
 > Developer preview, not a production-secure messenger. Do not use it for sensitive communications or expose infrastructure publicly without review.
 
+## Share an account card or invitation
+
+Open My account card, copy its local MeshLetter link or save a QR PNG.
+Import a card or QR image inside the app, independently verify the full
+account ID and generate a targeted signed friend invitation. The recipient
+verifies and approves it, then returns a signed mutual invitation to the
+sender. A card is an identity hint, not authorization. QR rendering and
+image recognition are local. Long invitations use copied links or files.
+The current desktop build imports PNG/JPEG images; camera scanning and
+operating-system link activation are not implemented. Paste links inside
+MeshLetter rather than sending them to web services.
+
 ## Features
 
 - Local encrypted accounts; ordinary registration creates an account identity and the first independently keyed device.

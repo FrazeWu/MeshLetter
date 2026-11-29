@@ -31,6 +31,12 @@ account --dir PATH run --lan-discovery for automation. /autostart on/off
 controls whether saved settings start on interactive login. See the
 terminal guide for privacy, network and interface limitations.
 
+Use /my-card to export your account identity, /invite CARD or /import CARD
+to verify a target and generate a friend invitation, and /import LINK to
+verify and apply a signed invitation. Local links contain bounded gzip
+representations of the existing signed envelope, not an additional
+authorization mechanism.
+
 One runtime per device directory. Exchange signed friend invitations and
 verify account fingerprints. Explicit offline signing roots and pending
 joins cannot run chat nodes. Configure only explicitly trusted operators.

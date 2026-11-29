@@ -18,7 +18,7 @@ import (
 )
 
 // Keep this equal to the public release tag and the Flutter release version.
-const meshLetterCLIVersion = "v0.1.0-alpha.5"
+const meshLetterCLIVersion = "v0.1.0-alpha.6"
 const cliReleaseAPI = "https://api.github.com/repos/FrazeWu/MeshLetter/releases?per_page=50"
 const cliReleaseFeed = "https://github.com/FrazeWu/MeshLetter/releases.atom"
 const cliReleasePrefix = "https://github.com/FrazeWu/MeshLetter/releases/tag/"

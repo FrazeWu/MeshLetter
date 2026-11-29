@@ -5,7 +5,7 @@ is not relicensed by this repository.
 
 The current runtime uses Go, Flutter/Dart, libp2p, CIRCL, golang.org/x/crypto,
 libp2p/zeroconf (mDNS), miekg/dns,
-modernc.org/sqlite and other dependencies pinned in go-core/go.mod,
+modernc.org/sqlite, the Dart qr and zxing2 libraries, and other dependencies pinned in go-core/go.mod,
 go-core/go.sum and clients/go_flutter/pubspec.lock. Resolve these dependencies from their upstream distributions and retain
 their license and copyright notices.
 

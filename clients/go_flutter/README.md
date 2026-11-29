@@ -19,7 +19,14 @@ an existing local unified profile. Link another device through signed
 approval; pairing never transfers the account signing key. Explicit
 offline roots sign grants but cannot run a chat listener.
 
-Exchange signed invitations and verify full fingerprints. Configure
+Exchange signed invitations and verify full fingerprints. Open My account
+card to copy the identity link or export a QR PNG. Import links and local
+QR images in the invitation dialog. Cards identify a target only; signed
+grant exchange and explicit approval are still required. The compact
+link contains the existing signed invitation; it is not fetched over
+the network. Images are limited to PNG/JPEG with bounded size and
+dimensions, decoded locally. Oversized invitations use links/files.
+Camera scanning and OS deep-link activation are not yet available. Configure
 network routes, review the preflight and start the local node. Quick
 network setup provides a private IPv4 mDNS LAN preset and a reviewed
 trusted-relay/mailbox import. It can opt in to starting saved settings

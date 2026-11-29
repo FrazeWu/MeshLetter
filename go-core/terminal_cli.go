@@ -27,8 +27,10 @@ ACCOUNT
   /id                               Account ID, device ID and authorization
   /devices                          Signed device roster
   /pair ACCOUNT_ID DEVICE NAME      Create device pairing request
-  /invite ACCOUNT_ID                Create signed friend invitation
-  /import CODE                      Verify and confirm invitation (or paste at prompt)
+  /my-card                          Share your account identity link
+  /invite ACCOUNT_ID_OR_CARD        Create signed friend invitation and compact link
+  /import CODE_OR_LINK              Verify and confirm signed invitation
+  /import CARD                      Verify contact identity, then create targeted invitation
   /registry                         Export current signed device authorization
   /refresh                          Renew authorization, password confirmation
   /revoke DEVICE_ID                 Revoke another device, password confirmation
@@ -54,7 +56,7 @@ FILES
   /cancel TRANSFER_ID               Confirm cancellation
   /purge TRANSFER_ID                Confirm local completed-payload cleanup
   /quota [MAX_BYTES TOTAL_BYTES COUNT]   Show or set local admission limits
-NETWORK (no network started at login)
+NETWORK (auto-start only if explicitly enabled)
   /network                          Show saved config
   /network-lan                      Confirm, save and start private IPv4 LAN discovery
   /autostart [on|off]                Show or save login auto-connect policy
@@ -256,9 +258,22 @@ func (t *terminalSession) signed(r rpcRequest, need bool) error {
 	}
 	if code, ok := v.(string); ok {
 		fmt.Fprintln(t.out, code)
+		if strings.HasPrefix(code, invitePrefix) {
+			if link, e := encodeInviteLink(code); e == nil {
+				fmt.Fprintln(t.out, link)
+			}
+		}
 		return nil
 	}
-	return t.print(v)
+	if e = t.print(v); e != nil {
+		return e
+	}
+	if result, ok := v.(inviteResult); ok && result.Code != "" {
+		if link, e := encodeInviteLink(result.Code); e == nil {
+			fmt.Fprintln(t.out, link)
+		}
+	}
+	return nil
 }
 func (t *terminalSession) requirePeer() (string, error) {
 	if t.selected == "" {
@@ -366,7 +381,11 @@ func (t *terminalSession) execute(ctx context.Context, line string) (bool, error
 		if root == "" {
 			return false, fmt.Errorf("account ID required")
 		}
-		return false, t.auth("register_join", root, n, d)
+		id, e := contactTarget(root)
+		if e != nil {
+			return false, e
+		}
+		return false, t.auth("register_join", id.String(), n, d)
 	case "/login":
 		return false, t.auth("unlock", "", "", "")
 	case "/logout":
@@ -386,6 +405,13 @@ func (t *terminalSession) execute(ctx context.Context, line string) (bool, error
 			return false, e
 		}
 		return false, t.call(rpcRequest{Op: "account_mode"})
+	case "/my-card":
+		card, e := c.contactLink()
+		if e != nil {
+			return false, e
+		}
+		fmt.Fprintln(t.out, card)
+		return false, nil
 	case "/devices":
 		return false, t.call(rpcRequest{Op: "device_overview"})
 	case "/pair":
@@ -399,22 +425,35 @@ func (t *terminalSession) execute(ctx context.Context, line string) (bool, error
 		if root == "" && !c.authorityOnly() {
 			return false, fmt.Errorf("approved account or signing root required")
 		}
+		target, e := c.previewContactTarget(arg)
+		if e != nil {
+			return false, e
+		}
+		if strings.HasPrefix(strings.TrimSpace(arg), contactLinkPrefix) {
+			ok, e := t.confirm("Verify the full account ID via a trusted channel: " + target)
+			if e != nil || !ok {
+				return false, e
+			}
+		}
 		kind := "friend"
 		cfg, e := c.loadNetwork()
 		if e != nil {
 			return false, e
 		}
-		return false, t.signed(rpcRequest{Op: "invite_create", Text: kind, Peer: arg, Network: cfg}, c.hasManagedAuthority() && kind == "friend")
+		return false, t.signed(rpcRequest{Op: "invite_create", Text: kind, Peer: target, Network: cfg}, c.hasManagedAuthority() && kind == "friend")
 	case "/registry":
 		return false, t.signed(rpcRequest{Op: "invite_create", Text: "registry"}, c.hasManagedAuthority())
 	case "/import":
 		code := arg
 		var e error
 		if code == "" {
-			code, e = t.prompt("Paste signed invitation: ", 120000)
+			code, e = t.prompt("Paste invitation link, code or contact card: ", 120000)
 			if e != nil {
 				return false, e
 			}
+		}
+		if strings.HasPrefix(strings.TrimSpace(code), contactLinkPrefix) {
+			return t.execute(ctx, "/invite "+strings.TrimSpace(code))
 		}
 		v, e := t.rpc.dispatch(rpcRequest{Op: "invite_preview", Contact: code})
 		if e != nil {

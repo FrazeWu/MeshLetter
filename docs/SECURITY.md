@@ -27,6 +27,16 @@ Endpoint compromise, weak passwords, device loss and network partitions
 remain risks. Local indexes and explicitly chosen exports may be
 plaintext. File quotas are admission limits, not physical disk bounds.
 
+Contact cards identify an account but do not prove the holder's real-world
+identity or confer trust. Compact invitation links are local encodings
+of signed envelopes, with bounded compressed and decompressed sizes and
+strict parsing. Preview and apply use the same verified digest and
+recipient, expiry and monotonic state checks. QR image decoding runs
+locally on bounded images; never fetch a URL or dial an address from
+scanned data. Links and QR images can expose signed account relationships
+to their holder; share them only with intended recipients. Existing
+signed grants are not one-time bearer tokens.
+
 Only unified account devices, pending enrollment and explicit signing
 roots are supported. Former standalone protocols and migration paths
 are not available. No account data is silently deleted.

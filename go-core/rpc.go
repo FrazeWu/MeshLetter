@@ -119,6 +119,12 @@ func (s *rpcSession) dispatch(r rpcRequest) (any, error) {
 	switch r.Op {
 	case "device_overview":
 		return c.managedDeviceOverview(now)
+	case "contact_link":
+		return c.contactLink()
+	case "contact_preview":
+		return c.previewContactTarget(r.Contact)
+	case "invite_link":
+		return encodeInviteLink(r.Contact)
 	case "invite_create", "invite_preview", "invite_apply":
 		return s.inviteRPC(r, now)
 	case "account":

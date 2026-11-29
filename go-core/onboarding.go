@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -58,13 +57,9 @@ func encodeInvite(kind string, record any) (string, error) {
 }
 func decodeInvite(code string) (inviteEnvelope, error) {
 	var v inviteEnvelope
-	code = strings.TrimSpace(code)
-	if !strings.HasPrefix(code, invitePrefix) || len(code) > len(invitePrefix)+base64.RawURLEncoding.EncodedLen(maxInviteRaw) {
-		return v, fmt.Errorf("invalid invitation code or size")
-	}
-	raw, e := base64.RawURLEncoding.Strict().DecodeString(strings.TrimPrefix(code, invitePrefix))
+	raw, e := inviteRaw(code)
 	if e != nil {
-		return v, fmt.Errorf("invalid invitation encoding")
+		return v, e
 	}
 	if e = readJSONBounded(bytes.NewReader(raw), maxInviteRaw, &v); e != nil {
 		return v, e
@@ -148,7 +143,7 @@ func (c *chatProfile) createInvite(r rpcRequest, now time.Time) (string, error) 
 		if e = c.inviteDeviceCandidate(); e != nil {
 			return "", e
 		}
-		a, e := peer.Decode(r.Peer)
+		a, e := contactTarget(r.Peer)
 		if e != nil {
 			return "", e
 		}
@@ -182,7 +177,7 @@ func (c *chatProfile) createInvite(r rpcRequest, now time.Time) (string, error) 
 		if e = c.inviteAuthority(); e != nil {
 			return "", e
 		}
-		f, e := peer.Decode(r.Peer)
+		f, e := contactTarget(r.Peer)
 		if e != nil {
 			return "", e
 		}

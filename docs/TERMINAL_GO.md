@@ -37,6 +37,21 @@ Passwords are hidden when using a real terminal.
 
 ## Contact and device association
 
+- /my-card prints your shareable identity card (meshletter:contact:v1:...).
+- /import CARD or /invite CARD requests explicit fingerprint confirmation
+  before creating the targeted friend invitation.
+- /invite ACCOUNT_ID remains available.
+- /import accepts a compact meshletter:invite:v1:... link or the complete
+  signed invitation code. The terminal prints both representations of new
+  invitations and replies when possible.
+- The compressed link is a local transport encoding of the original signed
+  envelope, not a network URL or authority credential. Decoding is strictly
+  bounded; existing recipient, signature, expiry and confirmation checks
+  apply. No automatic grant or dial is triggered by reading a card.
+- The desktop can create and read QR PNG/JPEG images; the terminal accepts
+  text links. Share invitation payloads only with intended recipients.
+
+
 Exchange complete account IDs over a trusted independent channel.
 From the original signing device, run `/invite ACCOUNT_ID`, confirm
 the local password and share the signed invitation with the intended
