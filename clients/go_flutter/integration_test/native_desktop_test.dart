@@ -283,6 +283,7 @@ void main() {
       const channel = MethodChannel('org.meshletter/desktop_attention');
       final bridge = MacAttentionBridge();
       await bridge.clear();
+      stdout.writeln('NATIVE_ATTENTION_STEP clear');
       final session = attentionToken();
       try {
         final status = await bridge.configure(
@@ -290,6 +291,7 @@ void main() {
           const NotificationPolicy(background: true),
         );
         expect(status.tray, true);
+        stdout.writeln('NATIVE_ATTENTION_STEP configured');
         expect(
           await bridge.post(session, attentionToken()),
           false,
@@ -299,6 +301,7 @@ void main() {
         final before = await channel.invokeMapMethod<String, dynamic>('status');
         expect(before?['badge'], 12);
         expect(before?['tray'], true);
+        stdout.writeln('NATIVE_ATTENTION_STEP badge');
         expect(
           await channel.invokeMethod<bool>('fixture_window', {'hide': true}),
           false,
@@ -306,10 +309,12 @@ void main() {
         final hidden = await bridge.status();
         expect(hidden.focused, false);
         expect(hidden.tray, true);
+        stdout.writeln('NATIVE_ATTENTION_STEP hidden');
         expect(
           await channel.invokeMethod<bool>('fixture_window', {'hide': false}),
           true,
         );
+        stdout.writeln('NATIVE_ATTENTION_STEP reopened');
         await bridge.clear();
         final cleared = await channel.invokeMapMethod<String, dynamic>(
           'status',

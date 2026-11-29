@@ -3,13 +3,22 @@ import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
   private var attention: MeshLetterAttention?
+  var retainsBackgroundSession: Bool { attention?.keepRunning == true }
 
   override func performClose(_ sender: Any?) {
-    if attention?.keepRunning == true {
+    if retainsBackgroundSession {
       orderOut(sender)
       return
     }
     super.performClose(sender)
+  }
+
+  override func close() {
+    if retainsBackgroundSession {
+      orderOut(nil)
+      return
+    }
+    super.close()
   }
 
   override func awakeFromNib() {

@@ -5,7 +5,7 @@ import UserNotifications
 @main
 class AppDelegate: FlutterAppDelegate {
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-    return true
+    return !sender.windows.contains { ($0 as? MainFlutterWindow)?.retainsBackgroundSession == true }
   }
 
   override func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
@@ -80,6 +80,13 @@ final class MeshLetterAttention: NSObject, UNUserNotificationCenterDelegate {
     }
   }
   private func setTray(_ show: Bool) {
+    if show != keepRunning {
+      if show {
+        ProcessInfo.processInfo.disableAutomaticTermination("MeshLetter unlocked background session")
+      } else {
+        ProcessInfo.processInfo.enableAutomaticTermination("MeshLetter unlocked background session")
+      }
+    }
     keepRunning = show
     if show && statusItem == nil {
       let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -112,7 +119,7 @@ final class MeshLetterAttention: NSObject, UNUserNotificationCenterDelegate {
   private func setBadge(_ count: Int) {
     unread = max(0, min(100, count))
     let label = unread == 0 ? "" : (unread >= 100 ? "99+" : String(unread))
-    NSApp.dockTile.badgeLabel = label
+    NSApp.dockTile.badgeLabel = label.isEmpty ? nil : label
     statusItem?.button?.title = label.isEmpty ? "" : " " + label
   }
   private func clear() {
@@ -189,7 +196,11 @@ final class MeshLetterAttention: NSObject, UNUserNotificationCenterDelegate {
       guard Bundle.main.bundleIdentifier == "org.p2pchat.nativefixture" else {
         result(FlutterMethodNotImplemented); return
       }
-      if args["hide"] as? Bool == true { window?.performClose(nil) } else { showWindow() }
+      if args["hide"] as? Bool == true {
+        NSLog("MeshLetter native fixture: hide requested, keepRunning=%@", keepRunning ? "true" : "false")
+        window?.performClose(nil)
+        NSLog("MeshLetter native fixture: hide returned")
+      } else { showWindow() }
       result(window?.isVisible == true)
     #endif
     case "clear":
