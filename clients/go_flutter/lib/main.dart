@@ -168,7 +168,10 @@ class _ChatScreenState extends State<ChatScreen>
     if (controller == null) return;
     _updates = controller;
     controller.addListener(_updatesChanged);
-    await controller.initialize(startAutomatic: widget.initialProfile == null);
+    await controller.initialize(
+      startAutomatic:
+          widget.initialProfile == null || widget.updateController != null,
+    );
   }
 
   void _updatesChanged() {
@@ -814,10 +817,7 @@ class _ChatScreenState extends State<ChatScreen>
                       final code = c.text.trim();
                       if (!code.startsWith('p2pchat:v1:') ||
                           utf8.encode(code).length > _inviteMaxBytes) {
-                        update(
-                          () =>
-                              error = '不是有效的 MeshLetter 邀请代码。旧版 JSON 请使用高级操作。',
-                        );
+                        update(() => error = '不是有效的 MeshLetter 签名邀请代码。');
                         return;
                       }
                       Navigator.pop(ctx, code);
@@ -985,12 +985,7 @@ class _ChatScreenState extends State<ChatScreen>
         _runtime['Running'] == true) {
       throw StateError('请先停止网络，再操作独立根账户');
     }
-    final args = <String, dynamic>{
-      'text': kind,
-      'peer': ?peer,
-      'name': ?label,
-      if (kind == 'contact') 'network': _network,
-    };
+    final args = <String, dynamic>{'text': kind, 'peer': ?peer, 'name': ?label};
     final response = kind == 'friend' || kind == 'registry'
         ? await _authorityCall('invite_create', args)
         : await _call('invite_create', args);
@@ -1057,7 +1052,7 @@ class _ChatScreenState extends State<ChatScreen>
                         ? (preview['Active'] == true
                               ? '将应用新的签名注册表，保留已有账户和聊天记录。'
                               : '新注册表已撤销本设备授权。确认后本设备不得继续使用账户聊天。')
-                        : '绑定后使用该根账户身份通信，不会自动迁移原有独立聊天数据。',
+                        : '绑定后使用该根账户身份通信。',
                   ),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
@@ -1114,9 +1109,7 @@ class _ChatScreenState extends State<ChatScreen>
           _resetChatPresentation();
         }
       });
-    } else if (kind == 'mutual' ||
-        kind == 'contact' ||
-        (kind == 'friend' && _managedAuthority)) {
+    } else if (kind == 'mutual' || (kind == 'friend' && _managedAuthority)) {
       _switchConversation(peer);
     }
     await _refresh();
@@ -1140,67 +1133,6 @@ class _ChatScreenState extends State<ChatScreen>
         ),
       );
     }
-  }
-
-  Future<void> _addContactRaw() async {
-    final peer = await _prompt(
-      '添加联系人',
-      _accountMode ? '通过可信渠道核对对方根账户完整 Peer ID' : '通过可信渠道核对对方完整 Peer ID',
-    );
-    if (peer == null || peer.isEmpty) return;
-    if (_accountMode) {
-      final own = await _prompt(
-        '本账户好友授权',
-        '粘贴由自己的根账户签发给对方的完整授权 JSON',
-        lines: 10,
-      );
-      if (own == null || own.isEmpty) return;
-      final remote = await _prompt(
-        '对方账户好友授权',
-        '粘贴对方根账户签发给本账户的完整授权 JSON',
-        lines: 10,
-      );
-      if (remote == null || remote.isEmpty) return;
-      await _call('account_import', {
-        'peer': peer,
-        'own_contact': own,
-        'contact': remote,
-      });
-    } else {
-      final card = await _prompt('导入签名联系人', '粘贴对方专门授权给本账户的联系人 JSON', lines: 8);
-      if (card == null || card.isEmpty) return;
-      await _call('contact_import', {'peer': peer, 'contact': card});
-    }
-    if (!mounted) return;
-    _switchConversation(peer);
-    await _refresh();
-  }
-
-  Future<void> _shareContactRaw() async {
-    final target = await _prompt(
-      '生成授权联系人',
-      '对方的完整 Peer ID',
-      initial: _peer ?? '',
-    );
-    if (target == null || target.isEmpty) return;
-    final raw =
-        await _call('contact_export', {'peer': target, 'network': _network})
-            as String;
-    await Clipboard.setData(ClipboardData(text: raw));
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('已生成签名联系人并复制'),
-        content: SizedBox(width: 600, child: SelectableText(raw)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('关闭'),
-          ),
-        ],
-      ),
-    );
   }
 
   Future<void> _showRecord(String title, dynamic value) async {
@@ -1398,90 +1330,6 @@ class _ChatScreenState extends State<ChatScreen>
         await _createInvitation('friend');
       case 'registry_code':
         await _createInvitation('registry');
-      case 'contact_code':
-        await _createInvitation('contact');
-      case 'legacy_add':
-        await _addContactRaw();
-      case 'legacy_share':
-        await _shareContactRaw();
-      case 'request':
-        final root = await rootPrompt();
-        if (root == null || root.isEmpty) return;
-        final name = await _prompt('设备标签', '例如 Laptop');
-        if (name == null || name.isEmpty) return;
-        await _showRecord(
-          '配对请求（交给根账户）',
-          await _call('device_request', {'root': root, 'name': name}),
-        );
-      case 'approve':
-        final peer = await peerPrompt('明确批准此设备');
-        if (peer == null || peer.isEmpty) return;
-        final raw = await recordPrompt('设备的配对请求');
-        if (raw == null || raw.isEmpty) return;
-        await _showRecord(
-          '已批准：将注册表交给设备',
-          await _call('device_approve', {'peer': peer, 'contact': raw}),
-        );
-      case 'revoke':
-        final peer = await peerPrompt('撤销此设备的账户授权');
-        if (peer == null || peer.isEmpty) return;
-        if (!mounted) return;
-        final confirm = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('确认撤销设备？'),
-            content: SelectableText(peer),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('撤销'),
-              ),
-            ],
-          ),
-        );
-        if (confirm != true) return;
-        await _showRecord(
-          '撤销后的新签名注册表',
-          await _call('device_revoke', {'peer': peer}),
-        );
-      case 'refresh':
-        await _showRecord('新签名注册表', await _call('device_refresh'));
-      case 'list':
-        await _showRecord('当前根账户注册表', await _call('device_list'));
-      case 'enable':
-        final root = await rootPrompt();
-        if (root == null || root.isEmpty) return;
-        final raw = await recordPrompt('根账户签名的设备注册表');
-        if (raw == null || raw.isEmpty) return;
-        if (_runtime['Running'] == true) await _call('stop');
-        final result = _map(
-          await _call('device_import', {'root': root, 'contact': raw}),
-        );
-        if (result['Active'] != true) throw StateError('该设备未获有效授权');
-        final mode = _map(await _call('account_enable', {'root': root}));
-        if (!mounted) return;
-        setState(() {
-          _deviceMode = mode;
-          _peer = null;
-          _messages = [];
-          _contacts = [];
-          _network = defaultNetworkConfig();
-          _fileSettings = {};
-          _conversationIndex = {};
-          _older = [];
-          _resetChatPresentation();
-        });
-      case 'grant':
-        final peer = await peerPrompt('根账户签发好友授权给对方根账户');
-        if (peer == null || peer.isEmpty) return;
-        await _showRecord(
-          '签名好友授权（两账户各自签发）',
-          await _call('account_grant', {'peer': peer}),
-        );
       case 'registry':
         final root = await rootPrompt();
         if (root == null || root.isEmpty) return;
@@ -1548,8 +1396,7 @@ class _ChatScreenState extends State<ChatScreen>
     final file = await openFile();
     if (file == null) return;
     final maxSize =
-        (_fileSettings['Limits'] as Map?)?['maxBytes'] as int? ??
-        (_accountMode ? 32 * 1048576 : 1048576);
+        (_fileSettings['Limits'] as Map?)?['maxBytes'] as int? ?? 32 * 1048576;
     if (await file.length() > maxSize) {
       throw StateError('当前文件上限为 ${_sizeLabel(maxSize)}');
     }
@@ -1672,13 +1519,7 @@ class _ChatScreenState extends State<ChatScreen>
     'accepted' => '传输中',
     'cancelled' => '已取消',
     'purged' => '本地内容已清理',
-    'archived_file' => '历史附件归档',
-    'archived_missing' => '历史附件不完整',
     'active' => '已验证',
-    'archived_only' => '仅归档',
-    'archived' => '历史归档（不重发）',
-    'archived_received' => '历史接收',
-    'archived_delivered' => '历史已送达',
     'blocked_or_invalid' => '已屏蔽或无效',
     _ => s,
   };
@@ -2177,14 +2018,9 @@ class _ChatScreenState extends State<ChatScreen>
                 ),
                 IconButton(
                   tooltip: '生成好友邀请',
-                  onPressed:
-                      _busy ||
-                          (_accountMode && !_managedAuthority) ||
-                          _authorityOnly
+                  onPressed: _busy || !_managedAuthority
                       ? null
-                      : () => _deviceAction(
-                          _managedAuthority ? 'friend_code' : 'contact_code',
-                        ),
+                      : () => _deviceAction('friend_code'),
                   icon: const Icon(Icons.ios_share),
                 ),
                 IconButton.filledTonal(
@@ -2531,7 +2367,6 @@ class _ChatScreenState extends State<ChatScreen>
       'delivered',
       'delivered_all',
       'delivered_some',
-      'archived_delivered',
     ].contains(status);
     final statusIcon = delivered
         ? Icons.done_all
@@ -2688,9 +2523,7 @@ class _ChatScreenState extends State<ChatScreen>
       return ChatEmptyState(
         icon: Icons.forum_outlined,
         title: _contacts.isEmpty ? '开始安全聊天' : '选择联系人开始聊天',
-        description: _accountMode
-            ? '交换签名好友邀请，即可在已授权设备间安全聊天。'
-            : '交换签名邀请添加好友。你的消息由本地账户加密保存。',
+        description: '交换签名好友邀请，即可在已授权设备间安全聊天。',
         actions: [
           FilledButton.icon(
             onPressed: _busy ? null : () => _deviceAction('invite_import'),
@@ -2702,22 +2535,12 @@ class _ChatScreenState extends State<ChatScreen>
               onPressed: _busy ? null : () => _deviceAction('friend_code'),
               child: const Text('生成好友邀请'),
             ),
-          if (!_accountMode)
-            TextButton(
-              onPressed: _busy ? null : () => _deviceAction('contact_code'),
-              child: const Text('生成独立联系人邀请'),
-            ),
-          if (!_accountMode)
-            TextButton(
-              onPressed: _busy ? null : () => _deviceAction('pair_code'),
-              child: const Text('生成设备配对邀请'),
-            ),
         ],
       );
     }
     final active =
         !_authorityOnly &&
-        (!_accountMode || _deviceMode['Active'] == true) &&
+        _deviceMode['Active'] == true &&
         _contacts.any((v) => v['Peer'] == peer && v['Status'] == 'active');
     final all = _visibleMessages;
     final query = _messageSearch.text.trim().toLowerCase();
@@ -3173,7 +2996,6 @@ class _ChatScreenState extends State<ChatScreen>
                     'received',
                     'delivered',
                     'delivered_all',
-                    'archived_file',
                     'purged',
                   ].contains(f['State'])),
         )
@@ -3324,12 +3146,8 @@ class _ChatScreenState extends State<ChatScreen>
                                     ],
                                   ),
                                 ),
-                                if ((incoming &&
-                                        [
-                                          'received',
-                                          'confirmed',
-                                        ].contains(state)) ||
-                                    state == 'archived_file')
+                                if (incoming &&
+                                    ['received', 'confirmed'].contains(state))
                                   IconButton.filledTonal(
                                     tooltip: '另存文件',
                                     onPressed: _busy
@@ -3365,12 +3183,11 @@ class _ChatScreenState extends State<ChatScreen>
                                     }
                                   },
                                   itemBuilder: (_) => [
-                                    if ((incoming &&
-                                            [
-                                              'received',
-                                              'confirmed',
-                                            ].contains(state)) ||
-                                        state == 'archived_file')
+                                    if (incoming &&
+                                        [
+                                          'received',
+                                          'confirmed',
+                                        ].contains(state))
                                       const PopupMenuItem(
                                         value: 'save',
                                         child: Text('另存为'),
@@ -3398,9 +3215,7 @@ class _ChatScreenState extends State<ChatScreen>
                                 ),
                               ],
                             ),
-                            if (total > 0 &&
-                                state != 'purged' &&
-                                state != 'archived_file') ...[
+                            if (total > 0 && state != 'purged') ...[
                               const SizedBox(height: 8),
                               LinearProgressIndicator(
                                 value: (count / total).clamp(0.0, 1.0),
@@ -3421,6 +3236,39 @@ class _ChatScreenState extends State<ChatScreen>
                 ),
         ),
       ],
+    );
+  }
+
+  PreferredSizeWidget? _updateBanner() {
+    final newer = _updates?.available;
+    if (newer == null) return null;
+    final colors = Theme.of(context).colorScheme;
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(48),
+      child: Material(
+        color: colors.primaryContainer,
+        child: SizedBox(
+          height: 48,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Icon(Icons.system_update_alt, color: colors.onPrimaryContainer),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '发现新版本 ${newer.tag}，建议更新',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: colors.onPrimaryContainer),
+                  ),
+                ),
+                TextButton(onPressed: _showUpdates, child: const Text('查看更新')),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -3618,9 +3466,7 @@ class _ChatScreenState extends State<ChatScreen>
                       size: 48,
                     ),
                     title: Text(account['DisplayName'] as String? ?? '本地账户'),
-                    subtitle: Text(
-                      _accountMode ? '已关联 $_deviceCount 台设备' : '旧版独立账户',
-                    ),
+                    subtitle: Text('已关联 $_deviceCount 台设备'),
                   ),
                   const Divider(),
                   section('外观'),
@@ -3761,6 +3607,7 @@ class _ChatScreenState extends State<ChatScreen>
   Widget _rootDashboard(Json account) => Scaffold(
     appBar: AppBar(
       title: Text('${account['DisplayName']} · 离线根账户'),
+      bottom: _updateBanner(),
       actions: [
         if (_updates != null) _updateButton(),
         IconButton(
@@ -3846,48 +3693,6 @@ class _ChatScreenState extends State<ChatScreen>
                     ),
                   ],
                 ),
-                ExpansionTile(
-                  title: const Text('高级兼容操作（旧版 JSON）'),
-                  children: [
-                    ListTile(
-                      title: const Text('查看旧版注册表 JSON'),
-                      onTap: _busy ? null : () => _deviceAction('list'),
-                    ),
-                    ListTile(
-                      title: const Text('按 Peer ID 撤销设备（旧版）'),
-                      onTap: _busy ? null : () => _deviceAction('revoke'),
-                    ),
-                    ListTile(
-                      title: const Text('批准旧版配对请求'),
-                      onTap: _busy ? null : () => _deviceAction('approve'),
-                    ),
-                    ListTile(
-                      title: const Text('签发旧版好友授权'),
-                      onTap: _busy ? null : () => _deviceAction('grant'),
-                    ),
-                  ],
-                ),
-                if (_files.any(
-                  (f) => (f['ID'] as String).startsWith('legacy:'),
-                ))
-                  ExpansionTile(
-                    title: const Text('历史附件归档（仅本地）'),
-                    children: [
-                      for (final f in _files.where(
-                        (f) => (f['ID'] as String).startsWith('legacy:'),
-                      ))
-                        ListTile(
-                          title: Text(f['Name'] as String),
-                          subtitle: Text(_stateLabel(f['State'] as String)),
-                          trailing: f['State'] == 'archived_file'
-                              ? TextButton(
-                                  onPressed: _busy ? null : () => _saveFile(f),
-                                  child: const Text('另存为'),
-                                )
-                              : null,
-                        ),
-                    ],
-                  ),
                 const Text('首次使用：复制根账户 ID → 退出登录 → 关联已有账户 → 将请求交回此处批准。'),
               ],
             ),
@@ -3900,6 +3705,7 @@ class _ChatScreenState extends State<ChatScreen>
   Widget _pendingJoinScreen(Json account) => Scaffold(
     appBar: AppBar(
       title: const Text('关联已有账户'),
+      bottom: _updateBanner(),
       actions: [
         if (_updates != null) _updateButton(),
         IconButton(
@@ -3957,7 +3763,9 @@ class _ChatScreenState extends State<ChatScreen>
     final account = _account;
     if (account == null) {
       return Scaffold(
-        appBar: _updates == null ? null : AppBar(actions: [_updateButton()]),
+        appBar: _updates == null
+            ? null
+            : AppBar(actions: [_updateButton()], bottom: _updateBanner()),
         body: _loginScreen(),
       );
     }
@@ -3967,6 +3775,7 @@ class _ChatScreenState extends State<ChatScreen>
       length: 2,
       child: Scaffold(
         appBar: AppBar(
+          bottom: _updateBanner(),
           title: Row(
             children: [
               const Text(
@@ -4015,39 +3824,6 @@ class _ChatScreenState extends State<ChatScreen>
                     value: 'refresh_code',
                     child: Text('更新设备授权有效期'),
                   ),
-                ],
-                if (!_accountMode) ...const [
-                  PopupMenuItem(value: 'pair_code', child: Text('生成设备配对邀请')),
-                  PopupMenuItem(value: 'friend_code', child: Text('根账户生成好友邀请')),
-                  PopupMenuItem(
-                    value: 'registry_code',
-                    child: Text('根账户导出注册表邀请'),
-                  ),
-                  PopupMenuItem(
-                    value: 'contact_code',
-                    child: Text('生成独立联系人邀请'),
-                  ),
-                ],
-                const PopupMenuDivider(),
-                const PopupMenuItem(
-                  value: 'legacy_add',
-                  child: Text('高级：导入旧版联系人 JSON'),
-                ),
-                if (!_accountMode)
-                  const PopupMenuItem(
-                    value: 'legacy_share',
-                    child: Text('高级：生成旧版联系人 JSON'),
-                  ),
-                if (!_accountMode && !_authorityOnly) ...const [
-                  PopupMenuItem(value: 'request', child: Text('生成设备配对请求')),
-                  PopupMenuItem(value: 'enable', child: Text('绑定根账户并启用设备模式')),
-                ],
-                if (!_accountMode) ...const [
-                  PopupMenuItem(value: 'approve', child: Text('根账户批准设备')),
-                  PopupMenuItem(value: 'revoke', child: Text('根账户撤销设备')),
-                  PopupMenuItem(value: 'refresh', child: Text('根账户刷新设备注册表')),
-                  PopupMenuItem(value: 'list', child: Text('导出根账户注册表')),
-                  PopupMenuItem(value: 'grant', child: Text('根账户签发好友授权')),
                 ],
                 if (_accountMode) ...[
                   PopupMenuItem(
@@ -4206,8 +3982,7 @@ class _ChatScreenState extends State<ChatScreen>
                                 children: [
                                   const SizedBox(height: 14),
                                   Tooltip(
-                                    message:
-                                        "${account['DisplayName']} · ${_accountMode ? '账户设备' : '独立设备'}",
+                                    message: "${account['DisplayName']} · 账户设备",
                                     child: ChatAvatar(
                                       id: account['Peer'] as String,
                                       alias:

@@ -73,7 +73,7 @@ func decodeInvite(code string) (inviteEnvelope, error) {
 		return v, fmt.Errorf("unsupported invitation")
 	}
 	switch v.Kind {
-	case "pair", "registry", "friend", "mutual", "contact":
+	case "pair", "registry", "friend", "mutual":
 	default:
 		return v, fmt.Errorf("unknown invitation type")
 	}
@@ -103,8 +103,7 @@ func verifyInviteBundle(b accountBundle, now time.Time) (peer.ID, peer.ID, error
 	return a, f, nil
 }
 
-// Only an explicitly created offline root, or an existing independent
-// legacy root with a signed registry, may use guided authority workflows.
+// Only an explicitly created offline signing root can approve devices.
 func (c *chatProfile) inviteAuthority() error {
 	root, e := c.accountRoot()
 	if e != nil {
@@ -113,15 +112,8 @@ func (c *chatProfile) inviteAuthority() error {
 	if root != "" {
 		return fmt.Errorf("use the independent root account, not a paired device")
 	}
-	if c.authorityOnly() {
-		return nil
-	}
-	r, e := readRegistry(c.root, c.store.owner, "root")
-	if e != nil {
-		return e
-	}
-	if r == nil {
-		return fmt.Errorf("use an offline root account or existing root registry")
+	if !c.authorityOnly() {
+		return fmt.Errorf("offline signing root required")
 	}
 	return nil
 }
@@ -141,7 +133,7 @@ func (c *chatProfile) inviteDeviceCandidate() error {
 		return e
 	}
 	defer tx.Rollback()
-	return c.legacyEmpty(tx)
+	return c.requireUnusedDevice(tx)
 }
 func (c *chatProfile) createInvite(r rpcRequest, now time.Time) (string, error) {
 	root, e := c.accountRoot()
@@ -199,19 +191,7 @@ func (c *chatProfile) createInvite(r rpcRequest, now time.Time) (string, error) 
 			return "", e
 		}
 		return encodeInvite("friend", bundle)
-	case "contact":
-		if root != "" || c.authorityOnly() || c.pendingJoin() {
-			return "", fmt.Errorf("standalone profile required")
-		}
-		p, e := peer.Decode(r.Peer)
-		if e != nil {
-			return "", e
-		}
-		raw, e := c.exportContact(p, now, r.Network.Mailboxes...)
-		if e != nil {
-			return "", e
-		}
-		return encodeInvite("contact", json.RawMessage(raw))
+
 	}
 	return "", fmt.Errorf("unknown invitation type")
 }
@@ -383,26 +363,7 @@ func (c *chatProfile) previewInvite(v inviteEnvelope, now time.Time) (invitePrev
 		}
 		p.Local = root.String()
 		p.Expires = min(both.First.Grant.Body.Expires, both.First.Registry.Body.Expires, both.Second.Grant.Body.Expires, both.Second.Registry.Body.Expires)
-	case "contact":
-		if root != "" || c.authorityOnly() || c.pendingJoin() {
-			return p, fmt.Errorf("standalone profile required")
-		}
-		card, e := decodeInviteRecord[signedEvent[contactBody]](v, 4096)
-		if e != nil {
-			return p, e
-		}
-		a, e := peer.Decode(card.Body.Owner)
-		if e != nil || a == c.store.owner {
-			return p, fmt.Errorf("invalid contact owner")
-		}
-		if e = verifyContact(card, a, now, mailboxScope); e != nil {
-			return p, e
-		}
-		if !c.authorized(card) {
-			return p, fmt.Errorf("contact not addressed to this device")
-		}
-		p.Peer = a.String()
-		p.Expires = card.Body.Expires
+
 	default:
 		return p, fmt.Errorf("unknown invitation")
 	}
@@ -530,15 +491,7 @@ func (s *rpcSession) inviteRPC(r rpcRequest, now time.Time) (any, error) {
 			return nil, e
 		}
 		return out, nil
-	case "contact":
-		f, e := peer.Decode(p.Peer)
-		if e != nil {
-			return nil, e
-		}
-		if e = c.importContact(f, v.Record, now); e != nil {
-			return nil, e
-		}
-		return out, nil
+
 	}
 	return nil, fmt.Errorf("unknown invitation")
 }

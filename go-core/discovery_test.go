@@ -16,10 +16,10 @@ func TestScopedDHTDiscovery(t *testing.T) {
 	pass := []byte("temporary-test-password")
 	ar := filepath.Join(root, "alice")
 	br := filepath.Join(root, "bob")
-	if _, e := registerProfile(ar, "alice", "Alice", pass); e != nil {
+	if _, e := registerUnifiedProfile(ar, "alice", "Alice", pass, time.Now()); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := registerProfile(br, "bob", "Bob", pass); e != nil {
+	if _, e := registerUnifiedProfile(br, "bob", "Bob", pass, time.Now()); e != nil {
 		t.Fatal(e)
 	}
 	a, e := openChatProfile(ar, pass)
@@ -32,21 +32,7 @@ func TestScopedDHTDiscovery(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer b.close()
-	now := time.Now()
-	raw, e := a.exportContact(b.store.owner, now)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = b.importContact(a.store.owner, raw, now); e != nil {
-		t.Fatal(e)
-	}
-	raw, e = b.exportContact(a.store.owner, now)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = a.importContact(b.store.owner, raw, now); e != nil {
-		t.Fatal(e)
-	}
+	testLinkAccounts(t, a, b, pass)
 	scope, e := newDiscoveryScope(nil, map[peer.ID]bool{a.store.owner: true, b.store.owner: true})
 	if e != nil {
 		t.Fatal(e)
@@ -78,7 +64,7 @@ func TestScopedDHTDiscovery(t *testing.T) {
 	}
 	defer brt.close()
 	// Sender gets no direct route, only bootstrap. Queue before discovery.
-	if _, e = a.queue(b.store.owner, "DHT-discovered delivery", time.Now()); e != nil {
+	if _, e = a.queueAccount(testAccountRoot(t, b), "DHT-discovered delivery", time.Now()); e != nil {
 		t.Fatal(e)
 	}
 	art, e := a.startRuntime(ctx, cfg, nil, nil)
@@ -87,16 +73,12 @@ func TestScopedDHTDiscovery(t *testing.T) {
 	}
 	defer art.close()
 	for ctx.Err() == nil {
-		hist, e := b.history(a.store.owner, 10, 0)
+		hist, e := b.accountHistory(testAccountRoot(t, a), 10, 0)
 		if e != nil {
 			t.Fatal(e)
 		}
 		if len(hist) == 1 && hist[0].Text == "DHT-discovered delivery" {
-			st, e := a.store.queueStatus(b.store.owner, time.Now())
-			if e != nil {
-				t.Fatal(e)
-			}
-			if st.Delivered == 1 {
+			if testDeliveredCount(a, testAccountRoot(t, b), 1) {
 				return
 			}
 		}

@@ -245,16 +245,6 @@ func (c *chatProfile) mailPolicyFloor(tx *sql.Tx, friend peer.ID) (int64, error)
 	} else if e != sql.ErrNoRows {
 		return floor, e
 	}
-	legacy, e := readRule(c.root, friend)
-	if e != nil {
-		return floor, e
-	}
-	if legacy != nil {
-		if legacy.State != "reopened" {
-			return floor, fmt.Errorf("legacy policy blocked")
-		}
-		floor = max(floor, legacy.SinceMS)
-	}
 	return floor, nil
 }
 func (c *chatProfile) mailLocalBinding(author, id, device, digest string, raw []byte) string {

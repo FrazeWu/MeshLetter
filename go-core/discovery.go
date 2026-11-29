@@ -150,45 +150,7 @@ func dialDiscovery(ctx context.Context, h host.Host, d *dht.IpfsDHT, s *discover
 	}
 	return h.Connect(ctx, info)
 }
-func (c *chatProfile) discoveryTargets() ([]peer.ID, error) {
-	if root, e := c.accountRoot(); e != nil {
-		return nil, e
-	} else if root != "" {
-		return c.accountTargets()
-	}
-	if e := initPending(c.store.db); e != nil {
-		return nil, e
-	}
-	if e := c.initFiles(); e != nil {
-		return nil, e
-	}
-	// Query only contacts with an outstanding operation; avoid broadcasting
-	// or routinely querying the full friend graph.
-	rows, e := c.store.db.Query("SELECT DISTINCT recipient FROM pending WHERE delivered IS NULL UNION SELECT DISTINCT peer FROM files WHERE direction='incoming' AND state IN ('accepted','received') AND expires>?", time.Now().UnixMilli())
-	if e != nil {
-		return nil, e
-	}
-	var all []peer.ID
-	for rows.Next() {
-		var raw string
-		if e = rows.Scan(&raw); e != nil {
-			rows.Close()
-			return nil, e
-		}
-		id, e := peer.Decode(raw)
-		if e != nil {
-			rows.Close()
-			return nil, e
-		}
-		all = append(all, id)
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return nil, e
-	}
-	return all, nil
-}
+func (c *chatProfile) discoveryTargets() ([]peer.ID, error) { return c.accountTargets() }
 func runDiscoveryWorker(ctx context.Context, h host.Host, d *dht.IpfsDHT, s *discoveryScope, boot []peer.AddrInfo, c *chatProfile) {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()

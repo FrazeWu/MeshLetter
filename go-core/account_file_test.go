@@ -103,8 +103,10 @@ func TestAccountFileTicketBindings(t *testing.T) {
 	if e = matchAccountFileTicket(ticket, m, other, b, now); e == nil {
 		t.Fatal("wrong manifest accepted")
 	}
-	if e = matchReplicaManifest(ticket, f, now); e == nil {
-		t.Fatal("account ticket accepted as legacy")
+	old := ticket
+	old.Body.Version = 1
+	if e = verifyReplicaTicket(old, now); e == nil {
+		t.Fatal("obsolete standalone ticket accepted")
 	}
 	if e = verifyReplicaTicket(ticket, now.Add(time.Minute)); e == nil {
 		t.Fatal("expired ticket accepted")

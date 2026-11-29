@@ -30,7 +30,7 @@ func (c *chatProfile) accountContacts() ([]contactSummary, error) {
 	if e != nil {
 		return nil, e
 	}
-	rows, e := tx.Query("SELECT friend FROM account_links UNION SELECT DISTINCT friend FROM account_archive ORDER BY friend")
+	rows, e := tx.Query("SELECT friend FROM account_links ORDER BY friend")
 	if e != nil {
 		return nil, e
 	}
@@ -220,7 +220,7 @@ func (c *chatProfile) accountCurrentRegistry(root peer.ID) (*signedEvent[registr
 	}
 	return &r, tx.Commit()
 }
-func (c *chatProfile) legacyEmpty(tx *sql.Tx) error {
+func (c *chatProfile) requireUnusedDevice(tx *sql.Tx) error {
 	for _, table := range []string{"inbox", "pending", "contacts", "legacy_archive", "legacy_files", "files"} {
 		var n int
 		if e := tx.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&n); e != nil {
@@ -233,7 +233,7 @@ func (c *chatProfile) legacyEmpty(tx *sql.Tx) error {
 			return e
 		}
 		if n > 0 {
-			return fmt.Errorf("account mode requires a fresh independent device; existing legacy chat data retained")
+			return fmt.Errorf("account binding requires a fresh device; old account data is unsupported")
 		}
 	}
 	return nil

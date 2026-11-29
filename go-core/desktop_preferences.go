@@ -82,11 +82,7 @@ type localFileLimits struct {
 }
 
 func defaultFileLimits(account bool) localFileLimits {
-	max := int64(maxFileSize)
-	if account {
-		max = maxAccountFileSize
-	}
-	return localFileLimits{max, max * fileQuota, fileQuota}
+	return localFileLimits{maxAccountFileSize, maxAccountFileSize * fileQuota, fileQuota}
 }
 func fileLimitsTx(tx *sql.Tx, account bool) (localFileLimits, error) {
 	d := defaultFileLimits(account)
@@ -104,12 +100,6 @@ func fileLimitsTx(tx *sql.Tx, account bool) (localFileLimits, error) {
 	return l, nil
 }
 func (c *chatProfile) fileUsage(tx *sql.Tx, account bool) (int, int64, error) {
-	if !account {
-		var n int
-		var size int64
-		e := tx.QueryRow("SELECT count(*),COALESCE(sum(size),0) FROM files WHERE state NOT IN ('cancelled','expired','purged') AND NOT(direction='outgoing' AND state='delivered' AND expires<=?)", time.Now().UnixMilli()).Scan(&n, &size)
-		return n, size, e
-	}
 	rs, e := c.readAccountFiles(tx)
 	if e != nil {
 		return 0, 0, e
@@ -132,20 +122,7 @@ func (c *chatProfile) fileUsage(tx *sql.Tx, account bool) (int, int64, error) {
 
 // Prune only expired outgoing/unfinished payloads, never completed
 // incoming files or metadata/receipt tombstones.
-func pruneStandaloneFiles(tx *sql.Tx, now time.Time) error {
-	if _, e := tx.Exec("DELETE FROM file_chunks WHERE id IN (SELECT id FROM files WHERE expires<=? AND (direction='outgoing' OR state='accepted'))", now.UnixMilli()); e != nil {
-		return e
-	}
-	_, e := tx.Exec("UPDATE files SET state='expired' WHERE expires<=? AND state IN ('offered','accepted')", now.UnixMilli())
-	return e
-}
-
 func (c *chatProfile) checkLocalFileCapacity(tx *sql.Tx, account bool, size int64) error {
-	if !account {
-		if e := pruneStandaloneFiles(tx, time.Now()); e != nil {
-			return e
-		}
-	}
 	l, e := fileLimitsTx(tx, account)
 	if e != nil {
 		return e
@@ -163,9 +140,6 @@ func (c *chatProfile) fileSettings(l *localFileLimits) (any, error) {
 	if c.authorityOnly() {
 		return nil, fmt.Errorf("offline root has no live file transfers")
 	}
-	if e := c.initFiles(); e != nil {
-		return nil, e
-	}
 	tx, e := c.store.db.Begin()
 	if e != nil {
 		return nil, e
@@ -175,15 +149,12 @@ func (c *chatProfile) fileSettings(l *localFileLimits) (any, error) {
 	if e != nil && e != sql.ErrNoRows {
 		return nil, e
 	}
-	account := root != ""
-	if account {
-		if e = pruneAccountFiles(tx, time.Now()); e != nil {
-			return nil, e
-		}
-	} else {
-		if e = pruneStandaloneFiles(tx, time.Now()); e != nil {
-			return nil, e
-		}
+	if root == "" {
+		return nil, fmt.Errorf("approved account device required")
+	}
+	account := true
+	if e = pruneAccountFiles(tx, time.Now()); e != nil {
+		return nil, e
 	}
 	d := defaultFileLimits(account)
 	if l != nil {
@@ -208,9 +179,6 @@ func (c *chatProfile) fileSettings(l *localFileLimits) (any, error) {
 // Keep metadata and authenticated receipt evidence; never purge live
 // transfers or reactivate an accepted offer after local deletion.
 func (c *chatProfile) purgeCompletedFile(other peer.ID, id string) error {
-	if e := c.initFiles(); e != nil {
-		return e
-	}
 	tx, e := c.store.db.Begin()
 	if e != nil {
 		return e
@@ -220,10 +188,10 @@ func (c *chatProfile) purgeCompletedFile(other peer.ID, id string) error {
 	if e != nil && e != sql.ErrNoRows {
 		return e
 	}
-	table, chunks, key := "files", "file_chunks", "peer"
-	if root != "" {
-		table, chunks, key = "account_files", "account_file_chunks", "friend"
+	if root == "" {
+		return fmt.Errorf("approved account device required")
 	}
+	table, chunks, key := "account_files", "account_file_chunks", "friend"
 	// Incoming confirmed means a durable signed receipt has already been
 	// accepted; outgoing payloads must expire first to preserve late delivery.
 	res, e := tx.Exec("UPDATE "+table+" SET state='purged' WHERE id=? AND "+key+"=? AND direction='incoming' AND state='confirmed'", id, other.String())
@@ -251,9 +219,6 @@ type conversationIndexRow struct {
 }
 
 func (c *chatProfile) conversationIndex() ([]conversationIndexRow, error) {
-	if e := initPending(c.store.db); e != nil {
-		return nil, e
-	}
 	tx, e := c.store.db.Begin()
 	if e != nil {
 		return nil, e
@@ -264,14 +229,11 @@ func (c *chatProfile) conversationIndex() ([]conversationIndexRow, error) {
 		return nil, e
 	}
 	scope := root.String()
-	var q string
-	var args []any
 	if root == "" {
-		q = "SELECT peer,MAX(ts),SUM(unread),MAX(lastrow) FROM (SELECT sender AS peer,received AS ts,CASE WHEN rowid>COALESCE((SELECT last_row FROM conversation_read WHERE scope='' AND peer=inbox.sender),0) THEN 1 ELSE 0 END AS unread,rowid AS lastrow FROM inbox UNION ALL SELECT recipient,created,0,0 FROM pending UNION ALL SELECT peer,ts,0,0 FROM legacy_archive) GROUP BY peer ORDER BY 2 DESC"
-	} else {
-		q = "SELECT friend,MAX(ts),SUM(unread),MAX(lastrow) FROM (SELECT sender AS friend,issued AS ts,CASE WHEN rowid>COALESCE((SELECT last_row FROM conversation_read WHERE scope=? AND peer=account_messages.sender),0) THEN 1 ELSE 0 END AS unread,rowid AS lastrow FROM account_messages WHERE recipient=? UNION ALL SELECT recipient,issued,0,0 FROM account_messages WHERE sender=? UNION ALL SELECT friend,ts,0,0 FROM account_archive) GROUP BY friend ORDER BY 2 DESC"
-		args = []any{scope, scope, scope}
+		return []conversationIndexRow{}, nil
 	}
+	q := "SELECT friend,MAX(ts),SUM(unread),MAX(lastrow) FROM (SELECT sender AS friend,issued AS ts,CASE WHEN rowid>COALESCE((SELECT last_row FROM conversation_read WHERE scope=? AND peer=account_messages.sender),0) THEN 1 ELSE 0 END AS unread,rowid AS lastrow FROM account_messages WHERE recipient=? UNION ALL SELECT recipient,issued,0,0 FROM account_messages WHERE sender=?) GROUP BY friend ORDER BY 2 DESC"
+	args := []any{scope, scope, scope}
 	rows, e := tx.Query(q, args...)
 	if e != nil {
 		return nil, e
@@ -307,10 +269,9 @@ func (c *chatProfile) markConversationRead(other peer.ID, watermark int64) error
 	}
 	var maxRow int64
 	if root == "" {
-		e = tx.QueryRow("SELECT COALESCE(MAX(rowid),0) FROM inbox WHERE sender=?", other.String()).Scan(&maxRow)
-	} else {
-		e = tx.QueryRow("SELECT COALESCE(MAX(rowid),0) FROM account_messages WHERE sender=? AND recipient=?", other.String(), root.String()).Scan(&maxRow)
+		return fmt.Errorf("approved account device required")
 	}
+	e = tx.QueryRow("SELECT COALESCE(MAX(rowid),0) FROM account_messages WHERE sender=? AND recipient=?", other.String(), root.String()).Scan(&maxRow)
 	if e != nil {
 		return e
 	}

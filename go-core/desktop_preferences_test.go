@@ -16,7 +16,7 @@ func TestLocalPreferencesAndReadWatermark(t *testing.T) {
 		t.Helper()
 		dir := filepath.Join(base, name)
 		if register {
-			if _, e := registerProfile(dir, name, name, pw); e != nil {
+			if _, e := registerUnifiedProfile(dir, name, name, pw, time.Now()); e != nil {
 				t.Fatal(e)
 			}
 		}
@@ -51,31 +51,24 @@ func TestLocalPreferencesAndReadWatermark(t *testing.T) {
 	if bytes.Contains(dbBytes, []byte(cfg.Listen)) || bytes.Contains(dbBytes, []byte(cfg.Relays[0])) {
 		t.Fatal("plaintext network config")
 	}
-	for _, pair := range [][2]*chatProfile{{a, b}, {b, a}} {
-		raw, e := pair[0].exportContact(pair[1].store.owner, time.Now())
-		if e != nil {
-			t.Fatal(e)
-		}
-		if e = pair[1].importContact(pair[0].store.owner, raw, time.Now()); e != nil {
-			t.Fatal(e)
-		}
-	}
-	// Store an authenticated real packet through the same receiver path.
+	testLinkAccounts(t, a, b, pw)
 	send := func(text string) {
 		t.Helper()
-		card, e := a.readContact(b.store.owner)
+		now := time.Now()
+		body := accountMessageBody{1, uuid.NewString(), testAccountRoot(t, a).String(), testAccountRoot(t, b).String(), a.account.Peer, now.UnixMilli(), text}
+		m, e := signEvent(a.keys.Identity, accountMessageDomain, body)
 		if e != nil {
 			t.Fatal(e)
 		}
-		p, e := createPacket(a.keys.Identity, card, b.store.owner, text, time.Now(), time.Hour, mailboxScope)
+		tx, e := b.store.db.Begin()
 		if e != nil {
 			t.Fatal(e)
 		}
-		raw, e := eventBytes("", p)
-		if e != nil {
+		defer tx.Rollback()
+		if _, e = b.putAccountMessage(tx, m); e != nil {
 			t.Fatal(e)
 		}
-		if _, e = b.store.put(a.store.owner, uuid.MustParse(p.Body.Header.ID), raw, time.Now()); e != nil {
+		if e = tx.Commit(); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -86,17 +79,17 @@ func TestLocalPreferencesAndReadWatermark(t *testing.T) {
 	}
 	first := idx[0].LastRow
 	send("second")
-	if e = b.markConversationRead(a.store.owner, first); e != nil {
+	if e = b.markConversationRead(testAccountRoot(t, a), first); e != nil {
 		t.Fatal(e)
 	}
 	idx, e = b.conversationIndex()
 	if e != nil || idx[0].Unread != 1 || idx[0].LastRow <= first {
 		t.Fatal("unobserved message marked read", idx, e)
 	}
-	if e = b.markConversationRead(a.store.owner, idx[0].LastRow+1); e == nil {
+	if e = b.markConversationRead(testAccountRoot(t, a), idx[0].LastRow+1); e == nil {
 		t.Fatal("future watermark accepted")
 	}
-	if e = b.markConversationRead(a.store.owner, idx[0].LastRow); e != nil {
+	if e = b.markConversationRead(testAccountRoot(t, a), idx[0].LastRow); e != nil {
 		t.Fatal(e)
 	}
 	idx, e = b.conversationIndex()
@@ -111,44 +104,41 @@ func TestLocalPreferencesAndReadWatermark(t *testing.T) {
 	if e = os.WriteFile(f, make([]byte, 1025), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = a.queueFile(b.store.owner, f, time.Now()); e == nil {
+	if _, e = a.queueAccountFile(testAccountRoot(t, b), f, time.Now()); e == nil {
 		t.Fatal("local maximum ignored")
 	}
 	if e = os.WriteFile(f, make([]byte, 1024), 0600); e != nil {
 		t.Fatal(e)
 	}
 	for i := 0; i < 2; i++ {
-		if _, e = a.queueFile(b.store.owner, f, time.Now()); e != nil {
+		if _, e = a.queueAccountFile(testAccountRoot(t, b), f, time.Now()); e != nil {
 			t.Fatal(e)
 		}
 	}
-	if _, e = a.queueFile(b.store.owner, f, time.Now()); e == nil {
+	if _, e = a.queueAccountFile(testAccountRoot(t, b), f, time.Now()); e == nil {
 		t.Fatal("total/count quota ignored")
 	}
 	if _, e = a.fileSettings(&localFileLimits{2048, 1024, 1}); e == nil {
 		t.Fatal("invalid total accepted")
 	}
-	// Purge confirmed incoming payload only. The receipt metadata remains.
-	if e = b.initFiles(); e != nil {
-		t.Fatal(e)
-	}
+	// Purge confirmed incoming payload only, preserving the transfer tombstone.
 	id := uuid.NewString()
-	if _, e = b.store.db.Exec("INSERT INTO files(id,peer,direction,name,size,hash,expires,issued,state,receipt) VALUES(?,?,?,?,?,?,?,?,?,?)", id, a.account.Peer, "incoming", "fixture.bin", 1024, "hash", time.Now().Add(time.Hour).UnixMilli(), time.Now().UnixMilli(), "confirmed", []byte("receipt fixture")); e != nil {
+	if _, e = b.store.db.Exec("INSERT INTO account_files(id,author,friend,direction,state,issued,expires) VALUES(?,?,?,?,?,?,?)", id, a.account.Peer, testAccountRoot(t, a).String(), "incoming", "confirmed", time.Now().UnixMilli(), time.Now().Add(time.Hour).UnixMilli()); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = b.store.db.Exec("INSERT INTO file_chunks VALUES(?,?,?)", id, 0, []byte("ciphertext fixture")); e != nil {
+	if _, e = b.store.db.Exec("INSERT INTO account_file_chunks VALUES(?,?,?)", id, 0, []byte("ciphertext fixture")); e != nil {
 		t.Fatal(e)
 	}
-	if e = b.purgeCompletedFile(a.store.owner, id); e != nil {
+	if e = b.purgeCompletedFile(testAccountRoot(t, a), id); e != nil {
 		t.Fatal(e)
 	}
 	var state string
-	var receipt []byte
 	var n int
-	if e = b.store.db.QueryRow("SELECT state,receipt,(SELECT count(*) FROM file_chunks WHERE id=?) FROM files WHERE id=?", id, id).Scan(&state, &receipt, &n); e != nil || state != "purged" || n != 0 || string(receipt) != "receipt fixture" {
+	if e = b.store.db.QueryRow("SELECT state,(SELECT count(*) FROM account_file_chunks WHERE id=?) FROM account_files WHERE id=?", id, id).Scan(&state, &n); e != nil || state != "purged" || n != 0 {
 		t.Fatal(state, n, e)
 	}
-	if e = b.purgeCompletedFile(a.store.owner, id); e == nil {
+	if e = b.purgeCompletedFile(testAccountRoot(t, a), id); e == nil {
 		t.Fatal("purged transfer reactivated")
 	}
+
 }

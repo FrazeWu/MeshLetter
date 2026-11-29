@@ -13,23 +13,39 @@ void main() {
       ServerSocket? occupied;
       try {
         Future<Map> register(GoRpc rpc, String name) async =>
-            await rpc.call('register', {
+            await rpc.call('register_account', {
                   'dir': '${dir.path}/$name',
                   'name': name,
                   'display': name,
                   'password': 'fixture-only-password',
                 })
                 as Map;
-        final ra = await register(a, 'alice'), rb = await register(b, 'bob');
-        final contactA = await a.call('contact_export', {'peer': rb['Peer']});
-        final contactB = await b.call('contact_export', {'peer': ra['Peer']});
-        await a.call('contact_import', {
-          'peer': rb['Peer'],
-          'contact': contactB,
+        await register(a, 'alice');
+        final rb = await register(b, 'bob');
+        final am = await a.call('account_mode') as Map;
+        final bm = await b.call('account_mode') as Map;
+        final invite = await a.call('invite_create', {
+          'text': 'friend',
+          'peer': bm['Account'],
+          'password': 'fixture-only-password',
         });
-        await b.call('contact_import', {
-          'peer': ra['Peer'],
-          'contact': contactA,
+        final preview =
+            await b.call('invite_preview', {'contact': invite}) as Map;
+        final reply =
+            await b.call('invite_apply', {
+                  'contact': invite,
+                  'peer': preview['Peer'],
+                  'text': preview['Digest'],
+                  'password': 'fixture-only-password',
+                })
+                as Map;
+        final mutual =
+            await a.call('invite_preview', {'contact': reply['Code']}) as Map;
+        expect(mutual['Local'], am['Account']);
+        await a.call('invite_apply', {
+          'contact': reply['Code'],
+          'peer': mutual['Peer'],
+          'text': mutual['Digest'],
         });
         final cfg = {
           ...defaultNetworkConfig(),

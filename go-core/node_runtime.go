@@ -71,8 +71,8 @@ func (c *chatProfile) startRuntime(parent context.Context, cfg networkConfig, an
 	if e != nil {
 		return nil, e
 	}
-	if cfg.FileRelay && mode == "" {
-		return nil, fmt.Errorf("file relay requires account mode")
+	if mode == "" {
+		return nil, fmt.Errorf("approved account device required")
 	}
 	if cfg.AutoSync && (mode == "" || len(mailboxes) < 1 || len(mailboxes) > 2) {
 		return nil, fmt.Errorf("automatic account sync requires account mode and one or two explicit mailbox nodes")
@@ -142,16 +142,11 @@ func (c *chatProfile) startRuntime(parent context.Context, cfg networkConfig, an
 			announce("LISTEN", a.String()+"/p2p/"+h.ID().String())
 		}
 	}
-	if mode != "" {
-		c.serveAccountFileDirect(h, cfg.FileRelay)
-		r.workers.Go(func() { c.accountDirectFileWorker(ctx, h, cfg.FileRelay, logError) })
-		r.workers.Go(func() { c.accountDelivery(ctx, h, logError) })
-		if len(mailboxes) > 0 {
-			r.workers.Go(func() { c.accountMailboxWorker(ctx, h, mailboxes, cfg.AutoSync, cfg.FileRelay, logError) })
-
-		}
-	} else {
-		r.workers.Go(func() { c.runDelivery(ctx, h, mailboxes, logError) })
+	c.serveAccountFileDirect(h, cfg.FileRelay)
+	r.workers.Go(func() { c.accountDirectFileWorker(ctx, h, cfg.FileRelay, logError) })
+	r.workers.Go(func() { c.accountDelivery(ctx, h, logError) })
+	if len(mailboxes) > 0 {
+		r.workers.Go(func() { c.accountMailboxWorker(ctx, h, mailboxes, cfg.AutoSync, cfg.FileRelay, logError) })
 	}
 	r.workers.Go(func() {
 		maintainRelays(ctx, h, relays, func(status relayDiagnostic) {

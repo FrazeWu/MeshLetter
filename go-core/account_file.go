@@ -356,9 +356,7 @@ func (c *chatProfile) verifyAccountFile(tx *sql.Tx, f fileManifest, w io.Writer)
 	return nil
 }
 func (c *chatProfile) saveAccountFile(friend peer.ID, id, path string) error {
-	if strings.HasPrefix(id, "legacy:") {
-		return c.saveLegacyFile(friend, id, path)
-	}
+
 	tx, e := c.store.db.Begin()
 	if e != nil {
 		return e

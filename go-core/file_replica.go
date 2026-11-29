@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/libp2p/go-libp2p/core/peer"
-	ma "github.com/multiformats/go-multiaddr"
 )
 
 const maxReplicaTicket = 49152
@@ -54,25 +53,12 @@ func (t replicaTicketBody) chunkLen(i int) int {
 	return int(min(int64(fileChunkSize), t.Size-int64(i)*fileChunkSize)) + 40
 }
 func ticketRoute(t replicaTicket, id peer.ID) bool {
-	if t.Body.AccountCard != nil {
-		return accountMailRoute(*t.Body.AccountCard, id)
-	}
-	for _, r := range t.Body.Contact.Body.Mailboxes {
-		a, e := ma.NewMultiaddr(r)
-		if e != nil {
-			continue
-		}
-		p, e := peer.AddrInfoFromP2pAddr(a)
-		if e == nil && p.ID == id {
-			return true
-		}
-	}
-	return false
+	return t.Body.AccountCard != nil && accountMailRoute(*t.Body.AccountCard, id)
 }
 func verifyReplicaTicket(t replicaTicket, now time.Time) error {
 	b := t.Body
 	id, e := uuid.Parse(b.ID)
-	if e != nil || id.Version() != 4 || id.String() != b.ID || (b.Version != 1 && b.Version != 2 && b.Version != 3 && b.Version != 4) || b.Size < 1 || b.Size > maxAccountFileSize || b.Version == 1 && b.Size > maxFileSize || len(b.Hashes) != b.count() || !validOfflineLifetime(b.Issued, b.Expires, now.UnixMilli()) || b.Expires-b.Issued > 7*86400000 {
+	if e != nil || id.Version() != 4 || id.String() != b.ID || (b.Version != 2 && b.Version != 3 && b.Version != 4) || b.Size < 1 || b.Size > maxAccountFileSize || len(b.Hashes) != b.count() || !validOfflineLifetime(b.Issued, b.Expires, now.UnixMilli()) || b.Expires-b.Issued > 7*86400000 {
 		return fmt.Errorf("invalid file ticket")
 	}
 	from, e := peer.Decode(b.Sender)
@@ -83,7 +69,7 @@ func verifyReplicaTicket(t replicaTicket, now time.Time) error {
 	if e != nil || from == to {
 		return fmt.Errorf("invalid ticket parties")
 	}
-	domain := fileTicketDomain
+	domain := accountFileTicketDomain
 	if b.Version == 3 || b.Version == 4 {
 		author, e := peer.Decode(b.Author)
 		if e != nil || b.Version == 3 && author == from || b.Version == 4 && author != from || author == to {
@@ -117,16 +103,7 @@ func verifyReplicaTicket(t replicaTicket, now time.Time) error {
 		if b.Version == 4 {
 			domain = accountSiblingFileTicketDomain
 		}
-	} else {
-		if b.AccountCard != nil {
-			return fmt.Errorf("legacy ticket cannot include account card")
-		}
-		if e = verifyContact(b.Contact, to, now, mailboxScope); e != nil {
-			return e
-		}
-		if !slices.Contains(b.Contact.Body.Senders, b.Sender) || b.Issued < b.Contact.Body.Issued || b.Expires > b.Contact.Body.Expires || len(b.Contact.Body.Mailboxes) == 0 {
-			return fmt.Errorf("ticket contact not authorized")
-		}
+
 	}
 	for _, s := range append([]string{b.Manifest}, b.Hashes...) {
 		if _, e = decode32(s); e != nil {
@@ -141,20 +118,6 @@ func verifyReplicaTicket(t replicaTicket, now time.Time) error {
 		return fmt.Errorf("ticket too large")
 	}
 	return verifyEvent(t, domain, from)
-}
-func matchReplicaManifest(t replicaTicket, m fileManifest, now time.Time) error {
-	if e := verifyReplicaTicket(t, now); e != nil {
-		return e
-	}
-	raw, e := eventBytes("", m)
-	if e != nil {
-		return e
-	}
-	b := t.Body
-	if b.Version != 1 || b.ID != m.ID || b.Sender != m.Sender || b.Recipient != m.Recipient || b.Size != m.Size || b.Expires != m.Expires || b.Manifest != digest64(raw) {
-		return fmt.Errorf("file ticket/manifest mismatch")
-	}
-	return nil
 }
 func verifyReplicaChunk(t replicaTicket, i int, data []byte) error {
 	if t.Body.chunkLen(i) == 0 || len(data) != t.Body.chunkLen(i) || digest64(data) != t.Body.Hashes[i] {

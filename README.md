@@ -40,11 +40,11 @@ desktop profile. Do not start a second network runtime on the same device.
 
 See [Terminal guide](docs/TERMINAL_GO.md) for signed invitations, device
 association, network configuration, history, file transfers and updates.
-The existing low-level `profile` commands remain compatible.
+Use `meshletter account --help` for non-interactive account operations. Only unified account devices, pending joins and explicit signing roots are supported. The superseded standalone registration, protocol and migration interface are removed.
 
 ## Updates
 
-The desktop client checks GitHub Releases on startup and every 24 hours while running. A new-version indicator opens the release notes; automatic checks can be disabled in Software updates. No account data is sent, and no automatic download or installation is performed. Preview clients also support the public Releases Atom feed when anonymous API access is rate-limited.
+The desktop client checks GitHub Releases on startup and every 24 hours while running. A prominent new-version banner appears even before login and opens the release notes; automatic checks can be disabled in Software updates. No account data is sent, and no automatic download or installation is performed. Preview clients also support the public Releases Atom feed when anonymous API access is rate-limited.
 
 ## Platform status
 
@@ -72,7 +72,7 @@ flutter pub get
 open build/macos/Build/Products/Release/p2pchat_go_client.app
 ```
 
-The app is locally ad hoc signed, not notarized. The internal executable names, invitation prefix, bundle identifier and database formats are retained for compatibility with P2PChat.
+The app is locally ad hoc signed, not notarized. Internal identifiers are unchanged for existing unified MeshLetter accounts. Old standalone account data is not supported.
 
 ### First conversation
 
@@ -90,8 +90,7 @@ On the first device, the independently encrypted account signing vault remains l
 | --- | --- |
 | `go-core/` | Current Go networking, identity, encryption, local storage and tests |
 | `clients/go_flutter/` | Current Flutter desktop client, local RPC and build tooling |
-| `src/`, `clients/flutter/`, `tests/` | Legacy Rust implementation and migration fixtures (not required by the current runtime) |
-| `docs/` | Protocol, architecture, historical results and release gates |
+| `docs/` | Current architecture, terminal guide and release gates |
 
 ## Security limitations
 
@@ -101,4 +100,4 @@ No production infrastructure or real user profiles are included in this reposito
 
 ## License
 
-MeshLetter project-owned source is licensed under **AGPL-3.0-only**. See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md). Dependencies and third-party components retain their own license terms. This first public preview is source-only; redistribution of compiled bundles awaits dependency/asset compliance review.
+MeshLetter project-owned source is licensed under **AGPL-3.0-only**. See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md). Dependencies and third-party components retain their own license terms. This public preview is source-only; redistribution of compiled bundles awaits dependency/asset compliance review.

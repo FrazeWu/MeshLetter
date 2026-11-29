@@ -2,7 +2,7 @@
 """Root-offline account fanout, sibling sync, signed registry convergence."""
 import json,pathlib,subprocess,sys,tempfile,time,select,sqlite3
 binary=str(pathlib.Path(sys.argv[1]).resolve());pw='test-only-long-password'
-def args(root,*cmd):return [binary,'profile','--dir',str(root),*map(str,cmd)]
+def args(root,*cmd):return [binary,'account','--dir',str(root),*map(str,cmd)]
 def run(root,*cmd,body=None,ok=True):
     p=subprocess.run(args(root,*cmd),input=pw+'\n'+(body+'\n' if body is not None else ''),text=True,capture_output=True,timeout=15)
     assert (p.returncode==0)==ok,(cmd,p.stderr,p.stdout)
@@ -35,7 +35,8 @@ def has(d,friend,text,status=None):
 with tempfile.TemporaryDirectory(prefix='p2pchat-account-') as d:
     base=pathlib.Path(d);ar,br,a1,a2,b1,b2=[base/x for x in ('alice','bob','alice-one','alice-two','bob-one','bob-two')]
     ids={}
-    for root in (ar,br,a1,a2,b1,b2):ids[root]=json.loads(run(root,'register','--name',root.name,'--display',root.name))['Peer']
+    for root in (ar,br):ids[root]=json.loads(run(root,'root','--name',root.name,'--display',root.name))['Peer']
+    for root,parent in ((a1,ar),(a2,ar),(b1,br),(b2,br)):ids[root]=json.loads(run(root,'join','--account',ids[parent],'--name',root.name,'--display',root.name))['Peer']
     def authorize(root,devices):
         registry=base/(root.name+'.registry')
         for device in devices:

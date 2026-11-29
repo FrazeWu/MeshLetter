@@ -174,3 +174,20 @@ func TestManagedAccountRenewsExpiredRegistryOnLogin(t *testing.T) {
 		t.Fatal(state)
 	}
 }
+
+func TestSupersededStandaloneAccountCannotUnlock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "obsolete")
+	pw := []byte("fixture-standalone-password")
+	// Internal creation helper supplies a disposable unbound identity only.
+	if _, e := registerProfile(path, "obsolete", "Obsolete", pw); e != nil {
+		t.Fatal(e)
+	}
+	s := rpcSession{ctx: context.Background()}
+	defer s.lock()
+	if _, e := s.dispatch(rpcRequest{Op: "unlock", Dir: path, Password: string(pw)}); e == nil {
+		t.Fatal("unbound identity unlocked as a chat account")
+	}
+	if s.profile != nil {
+		t.Fatal("unsupported identity retained in RPC session")
+	}
+}

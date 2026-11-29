@@ -70,8 +70,8 @@ Use full verified account/peer IDs, not a display name, for authorization.
 The selected peer is cleared on logout. /import requires explicit fingerprint
 confirmation; signing actions request your local password again. No passwords
 in command arguments. Stored means encrypted staging, not delivered or read.
-Commands operate on the chosen profile. A standalone legacy account remains
-standalone. Pending devices cannot chat until signed approval is imported.`
+Commands operate on the chosen account. Pending devices cannot chat until
+signed approval is imported.`
 
 func terminalDefaultDir() (string, error) {
 	home, e := os.UserHomeDir()
@@ -382,10 +382,10 @@ func (t *terminalSession) execute(ctx context.Context, line string) (bool, error
 		if e != nil {
 			return false, e
 		}
-		kind := "friend"
 		if root == "" && !c.authorityOnly() {
-			kind = "contact"
+			return false, fmt.Errorf("approved account or signing root required")
 		}
+		kind := "friend"
 		cfg, e := c.loadNetwork()
 		if e != nil {
 			return false, e
@@ -601,6 +601,29 @@ func (t *terminalSession) execute(ctx context.Context, line string) (bool, error
 		return false, fmt.Errorf("unknown command %q; /h or /help", cmd)
 	}
 }
+
+// Read the main command prompt while allowing a confirmed release notice
+// to appear even when the user has not entered a command. Sub-prompts,
+// particularly password entry, remain exclusively synchronous.
+func (t *terminalSession) commandLine(ctx context.Context) (string, error) {
+	type result struct {
+		line string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() { line, e := t.line(120000); done <- result{line, e} }()
+	for {
+		select {
+		case r := <-done:
+			return r.line, r.err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case notice := <-t.updateNotice:
+			fmt.Fprintln(t.out, "\n"+notice)
+			fmt.Fprint(t.out, "> ")
+		}
+	}
+}
 func (t *terminalSession) loop(ctx context.Context) error {
 	fmt.Fprintf(t.out, "MeshLetter %s | profile: %q\nType /h or /help. Use /register USERNAME DISPLAY NAME or /login.\n", meshLetterCLIVersion, t.dir)
 	t.startUpdateChecks(ctx)
@@ -615,7 +638,7 @@ func (t *terminalSession) loop(ctx context.Context) error {
 		default:
 		}
 		fmt.Fprint(t.out, "> ")
-		line, e := t.line(120000)
+		line, e := t.commandLine(ctx)
 		if e == io.EOF || ctx.Err() != nil {
 			return nil
 		}

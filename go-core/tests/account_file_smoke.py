@@ -2,7 +2,7 @@
 """Account file fanout, independent consent and resumable replicated ciphertext."""
 import json,pathlib,subprocess,sys,tempfile,time,select,sqlite3,socket,os,hashlib
 binary=str(pathlib.Path(sys.argv[1]).resolve());pw='test-only-long-password'
-def args(root,*cmd):return [binary,'profile','--dir',str(root),*map(str,cmd)]
+def args(root,*cmd):return [binary,'account','--dir',str(root),*map(str,cmd)]
 def run(root,*cmd,body=None,ok=True):
     p=subprocess.run(args(root,*cmd),input=pw+'\n'+(body+'\n' if body is not None else ''),text=True,capture_output=True,timeout=20)
     assert (p.returncode==0)==ok,(cmd,p.stderr,p.stdout)
@@ -39,7 +39,8 @@ def rows(box):
 with tempfile.TemporaryDirectory(prefix='p2pchat-account-file-') as d:
     base=pathlib.Path(d);ar,br,a1,a2,b1,b2,m1,m2=[base/x for x in ('alice','bob','alice-one','alice-two','bob-one','bob-two','mail1','mail2')]
     ids={}
-    for root in (ar,br,a1,a2,b1,b2):ids[root]=json.loads(run(root,'register','--name',root.name,'--display',root.name))['Peer']
+    for root in (ar,br):ids[root]=json.loads(run(root,'root','--name',root.name,'--display',root.name))['Peer']
+    for root,parent in ((a1,ar),(a2,ar),(b1,br),(b2,br)):ids[root]=json.loads(run(root,'join','--account',ids[parent],'--name',root.name,'--display',root.name))['Peer']
     def authorize(root,devices):
         registry=base/(root.name+'.registry')
         for device in devices:

@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTerminalHelpAndExit(t *testing.T) {
@@ -51,5 +53,53 @@ func TestTerminalInputBounds(t *testing.T) {
 	}
 	if v, err := s.line(120000); err != nil || v != "/help" {
 		t.Fatal(v, err)
+	}
+}
+
+type idleNoticeWriter struct{ seen chan struct{} }
+
+func (w idleNoticeWriter) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte("fixture-update-notice")) {
+		select {
+		case w.seen <- struct{}{}:
+		default:
+		}
+	}
+	return len(b), nil
+}
+func TestTerminalIdleUpdateNotice(t *testing.T) {
+	r, w := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+	notice := make(chan string, 1)
+	seen := make(chan struct{}, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	s := terminalSession{in: bufio.NewReader(r), out: idleNoticeWriter{seen}, updateNotice: notice}
+	done := make(chan string, 1)
+	go func() {
+		line, e := s.commandLine(ctx)
+		if e != nil {
+			done <- e.Error()
+		} else {
+			done <- line
+		}
+	}()
+	notice <- "fixture-update-notice"
+	select {
+	case <-seen:
+	case <-ctx.Done():
+		t.Fatal("notice did not appear at idle prompt")
+	}
+	if _, e := io.WriteString(w, "/help\n"); e != nil {
+		t.Fatal(e)
+	}
+	select {
+	case line := <-done:
+		if line != "/help" {
+			t.Fatal(line)
+		}
+	case <-ctx.Done():
+		t.Fatal("command not read")
 	}
 }

@@ -17,7 +17,7 @@ class FakeEngine implements LocalEngine {
   bool running = false;
   bool rejectNextStart = false;
   bool rejectValidation = false;
-  bool accountMode = false;
+  bool accountMode = true;
   Map<String, dynamic> lastConfig = defaultNetworkConfig();
   Map<String, dynamic> extraRuntime = {};
   Map<String, dynamic> runtime() => {
@@ -42,8 +42,8 @@ class FakeEngine implements LocalEngine {
         return {'DisplayName': 'Alice', 'Peer': 'local-verified-fingerprint'};
       case 'register_root':
         root = true;
+        accountMode = false;
         return {'DisplayName': 'Root', 'Peer': 'root-verified-fingerprint'};
-      case 'register':
       case 'unlock':
         return {'DisplayName': 'Alice', 'Peer': 'local-verified-fingerprint'};
       case 'account_mode':
@@ -121,7 +121,7 @@ class FakeEngine implements LocalEngine {
         return fixtureFiles;
       case 'invite_preview':
         return {
-          'Kind': 'contact',
+          'Kind': 'mutual',
           'Peer': 'friend-verified-fingerprint',
           'Local': 'local-verified-fingerprint',
           'Expires': 1893456000000,
@@ -129,7 +129,7 @@ class FakeEngine implements LocalEngine {
         };
       case 'invite_apply':
         imported = true;
-        return {'Kind': 'contact', 'Peer': 'friend-verified-fingerprint'};
+        return {'Kind': 'mutual', 'Peer': 'friend-verified-fingerprint'};
       default:
         throw StateError('Unexpected $op');
     }

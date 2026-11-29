@@ -72,9 +72,6 @@ func runMailbox(args []string) error {
 	defer store.db.Close()
 	store.fileGlobalBytes = *globalMiB * 1048576
 	store.fileRecipientBytes = *recipientMiB * 1048576
-	if e = serveMailbox(h, store, allow); e != nil {
-		return e
-	}
 	if e = serveAccountMailbox(h, store, allow); e != nil {
 		return e
 	}

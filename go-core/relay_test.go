@@ -18,10 +18,10 @@ func TestRelayTransport(t *testing.T) {
 	pass := []byte("temporary-test-password")
 	ar := filepath.Join(root, "alice")
 	br := filepath.Join(root, "bob")
-	if _, e := registerProfile(ar, "alice", "Alice", pass); e != nil {
+	if _, e := registerUnifiedProfile(ar, "alice", "Alice", pass, time.Now()); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := registerProfile(br, "bob", "Bob", pass); e != nil {
+	if _, e := registerUnifiedProfile(br, "bob", "Bob", pass, time.Now()); e != nil {
 		t.Fatal(e)
 	}
 	a, e := openChatProfile(ar, pass)
@@ -34,21 +34,7 @@ func TestRelayTransport(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer b.close()
-	now := time.Now()
-	raw, e := a.exportContact(b.store.owner, now)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = b.importContact(a.store.owner, raw, now); e != nil {
-		t.Fatal(e)
-	}
-	raw, e = b.exportContact(a.store.owner, now)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = a.importContact(b.store.owner, raw, now); e != nil {
-		t.Fatal(e)
-	}
+	testLinkAccounts(t, a, b, pass)
 	rk, e := loadIdentity(filepath.Join(root, "relay.key"))
 	if e != nil {
 		t.Fatal(e)
@@ -111,15 +97,15 @@ func TestRelayTransport(t *testing.T) {
 	if !relayed {
 		t.Fatal("no circuit connection")
 	}
-	if _, e = a.queue(bh.ID(), "relay-only message", time.Now()); e != nil {
+	if _, e = a.queueAccount(testAccountRoot(t, b), "relay-only message", time.Now()); e != nil {
 		t.Fatal(e)
 	}
-	n, e := a.store.flushPending(ctx, bh.ID(), time.Now(), pendingNetwork(ah))
-	if e != nil || n != 1 {
-		t.Fatalf("flush %d %v", n, e)
+	if e = a.syncAccountPeer(ctx, ah, bh.ID()); e != nil {
+		t.Fatal(e)
 	}
-	h, e := b.history(ah.ID(), 10, 0)
+	h, e := b.accountHistory(testAccountRoot(t, a), 10, 0)
 	if e != nil || len(h) != 1 || h[0].Text != "relay-only message" {
-		t.Fatalf("history %+v %v", h, e)
+		t.Fatal(h, e)
 	}
+
 }

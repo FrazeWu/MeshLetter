@@ -16,9 +16,15 @@ void main() {
         return rpc;
       }
 
-      Future<Map> register(GoRpc rpc, String name, {bool root = false}) async =>
-          await rpc.call(root ? 'register_root' : 'register', {
+      Future<Map> register(
+        GoRpc rpc,
+        String name, {
+        String? account,
+        bool root = false,
+      }) async =>
+          await rpc.call(root ? 'register_root' : 'register_join', {
                 'dir': '${dir.path}/$name',
+                'root': ?account,
                 'name': name,
                 'display': name,
                 'password': 'test-only-long-password',
@@ -49,9 +55,21 @@ void main() {
             stray = await engine();
         final ra = await register(ar, 'alice-root', root: true);
         final rb = await register(br, 'bob-root', root: true);
-        final da = await register(a, 'alice-device');
-        final db = await register(b, 'bob-device');
-        final ds = await register(stray, 'other-device');
+        final da = await register(
+          a,
+          'alice-device',
+          account: ra['Peer'] as String,
+        );
+        final db = await register(
+          b,
+          'bob-device',
+          account: rb['Peer'] as String,
+        );
+        final ds = await register(
+          stray,
+          'other-device',
+          account: ra['Peer'] as String,
+        );
         expect((await ar.call('account_mode') as Map)['AuthorityOnly'], true);
         await expectLater(ar.call('start'), throwsA(anything));
         await expectLater(
@@ -194,46 +212,30 @@ void main() {
   );
 
   test(
-    'standalone signed contact invitation rejects wrong target',
+    'old registration and contact protocols are rejected',
     () async {
       final dir = await Directory.systemTemp.createTemp(
-        'p2pchat-contact-invite-',
+        'meshletter-reject-old-',
       );
-      final a = await GoRpc.start(),
-          b = await GoRpc.start(),
-          c = await GoRpc.start();
+      final a = await GoRpc.start();
       try {
-        Future<Map> reg(GoRpc r, String n) async =>
-            await r.call('register', {
-                  'dir': '${dir.path}/$n',
-                  'name': n,
-                  'display': n,
-                  'password': 'test-only-long-password',
-                })
-                as Map;
-        final ra = await reg(a, 'alice'), rb = await reg(b, 'bob');
-        await reg(c, 'carol');
-        final code =
-            await a.call('invite_create', {
-                  'text': 'contact',
-                  'peer': rb['Peer'],
-                })
-                as String;
+        final args = {
+          'dir': '${dir.path}/alice',
+          'name': 'alice',
+          'display': 'Alice',
+          'password': 'test-only-long-password',
+        };
+        await expectLater(a.call('register', args), throwsA(anything));
+        await a.call('register_account', args);
         await expectLater(
-          c.call('invite_preview', {'contact': code}),
+          a.call('invite_create', {'text': 'contact', 'peer': 'invalid'}),
           throwsA(anything),
         );
-        final p = await b.call('invite_preview', {'contact': code}) as Map;
-        expect(p['Peer'], ra['Peer']);
-        await b.call('invite_apply', {
-          'contact': code,
-          'peer': p['Peer'],
-          'text': p['Digest'],
-        });
-        expect((await b.call('contacts') as List).single['Peer'], ra['Peer']);
+        await expectLater(
+          a.call('contact_export', {'peer': 'invalid'}),
+          throwsA(anything),
+        );
       } finally {
-        await c.close();
-        await b.close();
         await a.close();
         await dir.delete(recursive: true);
       }

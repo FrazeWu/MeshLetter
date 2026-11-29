@@ -68,7 +68,7 @@ func (s *rpcSession) dispatch(r rpcRequest) (any, error) {
 	case "lock":
 		s.lock()
 		return true, nil
-	case "register", "register_root", "register_account", "register_join", "unlock":
+	case "register_root", "register_account", "register_join", "unlock":
 		if s.profile != nil {
 			return nil, fmt.Errorf("lock current profile first")
 		}
@@ -91,12 +91,12 @@ func (s *rpcSession) dispatch(r rpcRequest) (any, error) {
 				return nil, e
 			}
 		}
-		if r.Op == "register" || r.Op == "register_root" {
-			if _, e = registerProfileRole(dir, r.Name, r.Display, pw, r.Op == "register_root"); e != nil {
+		if r.Op == "register_root" {
+			if _, e = registerProfileRole(dir, r.Name, r.Display, pw, true); e != nil {
 				return nil, e
 			}
 		}
-		c, e := openChatProfile(dir, pw)
+		c, e := openSupportedProfile(dir, pw)
 		if e != nil {
 			return nil, e
 		}
@@ -188,14 +188,14 @@ func (s *rpcSession) dispatch(r rpcRequest) (any, error) {
 		if mode != "" {
 			return c.accountContacts()
 		}
-		return c.contactsList()
+		return []contactSummary{}, nil
 	case "files":
 		if mode, e := c.accountRoot(); e != nil {
 			return nil, e
 		} else if mode != "" {
 			return c.accountFilesList()
 		}
-		return c.filesList()
+		return []fileSummary{}, nil
 	}
 	p, e := peer.Decode(r.Peer)
 	if e != nil || p == c.store.owner {
@@ -251,46 +251,7 @@ func (s *rpcSession) dispatch(r rpcRequest) (any, error) {
 			return nil, fmt.Errorf("operation unavailable in account mode")
 		}
 	}
-	switch r.Op {
-	case "contact_export":
-		raw, e := c.exportContact(p, now, r.Network.Mailboxes...)
-		return string(raw), e
-	case "contact_import":
-		if e = c.importContact(p, []byte(r.Contact), now); e != nil {
-			return nil, e
-		}
-		return true, nil
-	case "queue":
-		return c.queue(p, r.Text, now)
-	case "history":
-		if r.Limit == 0 {
-			r.Limit = 50
-		}
-		return c.history(p, r.Limit, r.Offset)
-	case "status":
-		return c.store.queueStatus(p, now)
-	case "block", "reopen":
-		state := "blocked"
-		if r.Op == "reopen" {
-			state = "reopened"
-		}
-		return setRule(c.root, p, state, now)
-	case "file_send":
-		return c.queueFile(p, r.Path, now)
-	case "file_accept":
-		return c.acceptFile(p, r.Message, now)
-	case "file_save":
-		if e = c.saveFile(p, r.Transfer, r.Path); e != nil {
-			return nil, e
-		}
-		return true, nil
-	case "file_cancel":
-		if e = c.cancelFile(p, r.Transfer); e != nil {
-			return nil, e
-		}
-		return true, nil
-	}
-	return nil, fmt.Errorf("unknown local operation")
+	return nil, fmt.Errorf("approved account device required")
 }
 func serveRPC(ctx context.Context, in io.Reader, out io.Writer) error {
 	s := &rpcSession{ctx: ctx}

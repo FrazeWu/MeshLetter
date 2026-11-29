@@ -229,4 +229,33 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+  testWidgets(
+    'opening the app automatically shows a new-version banner before login',
+    (tester) async {
+      var fetches = 0;
+      final controller = UpdateController(
+        preferences: MemoryPreferences(true),
+        fetch: () async {
+          fetches++;
+          return [release('v0.2.0')];
+        },
+      );
+      await tester.pumpWidget(
+        P2PChatApp(
+          initialProfile: '/disposable/auto-update-fixture',
+          updateController: controller,
+          engineFactory: () async => throw StateError('No account access'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(fetches, 1);
+      expect(find.text('发现新版本 v0.2.0，建议更新'), findsOneWidget);
+      expect(find.text('查看更新'), findsOneWidget);
+      await tester.tap(find.text('查看更新'));
+      await tester.pumpAndSettle();
+      expect(find.text('查看新版本'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
 }

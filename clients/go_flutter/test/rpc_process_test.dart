@@ -11,7 +11,7 @@ void main() {
       final rpc = await GoRpc.start();
       try {
         final account =
-            await rpc.call('register', {
+            await rpc.call('register_account', {
                   'dir': '${dir.path}/alice',
                   'name': 'alice',
                   'display': 'Alice',
@@ -57,7 +57,7 @@ void main() {
       final device = await GoRpc.start();
       try {
         final a =
-            await root.call('register', {
+            await root.call('register_root', {
                   'dir': '${dir.path}/root',
                   'name': 'root',
                   'display': 'Root',
@@ -65,8 +65,9 @@ void main() {
                 })
                 as Map;
         final d =
-            await device.call('register', {
+            await device.call('register_join', {
                   'dir': '${dir.path}/device',
+                  'root': a['Peer'],
                   'name': 'device',
                   'display': 'Device',
                   'password': 'test-only-long-password',
@@ -130,9 +131,10 @@ void main() {
         return value;
       }
 
-      Future<Map> register(GoRpc rpc, String name) async =>
-          await rpc.call('register', {
+      Future<Map> register(GoRpc rpc, String name, {String? account}) async =>
+          await rpc.call(account == null ? 'register_root' : 'register_join', {
                 'dir': '${dir.path}/$name',
+                'root': ?account,
                 'name': name,
                 'display': name,
                 'password': 'test-only-long-password',
@@ -160,8 +162,12 @@ void main() {
             a = await engine(),
             b = await engine();
         final ra = await register(ar, 'alice'), rb = await register(br, 'bob');
-        final da = await register(a, 'alice-device'),
-            db = await register(b, 'bob-device');
+        final da = await register(
+              a,
+              'alice-device',
+              account: ra['Peer'] as String,
+            ),
+            db = await register(b, 'bob-device', account: rb['Peer'] as String);
         await enroll(ar, a, ra, da);
         await enroll(br, b, rb, db);
         final ga = await ar.call('account_grant', {'peer': rb['Peer']});

@@ -16,7 +16,13 @@ func TestDesktopNetworkPreflightReadOnly(t *testing.T) {
 	mk := func(name string, root bool) *chatProfile {
 		t.Helper()
 		p := filepath.Join(dir, name)
-		if _, e := registerProfileRole(p, name, name, pw, root); e != nil {
+		var e error
+		if root {
+			_, e = registerProfileRole(p, name, name, pw, true)
+		} else {
+			_, e = registerUnifiedProfile(p, name, name, pw, time.Now())
+		}
+		if e != nil {
 			t.Fatal(e)
 		}
 		c, e := openChatProfile(p, pw)
@@ -43,7 +49,7 @@ func TestDesktopNetworkPreflightReadOnly(t *testing.T) {
 		{Listen: "not-an-address"}, {Listen: "/ip4/127.0.0.1/udp/1"}, {Connect: []string{"/p2p/" + b.account.Peer}},
 		{Connect: []string{"/ip4/127.0.0.1/tcp/10000/p2p/" + a.account.Peer}},
 		{Relays: []string{route, route}}, {Mailboxes: []string{"/dns4/example.test/tcp/80/p2p/" + b.account.Peer}},
-		{AutoSync: true, Mailboxes: []string{route}}, {FileRelay: true}, {DiscoverCIDRs: []string{"127.0.0.0/8"}},
+		{AutoSync: true}, {DiscoverCIDRs: []string{"127.0.0.0/8"}},
 		{Bootstrap: []string{route}, DiscoverCIDRs: []string{"192.0.2.0/24"}},
 	} {
 		if _, e = a.validateNetworkConfig(cfg); e == nil {
@@ -77,7 +83,7 @@ func TestExplicitDialStatus(t *testing.T) {
 	mk := func(name string) *chatProfile {
 		t.Helper()
 		dir := filepath.Join(base, name)
-		if _, e := registerProfile(dir, name, name, pw); e != nil {
+		if _, e := registerUnifiedProfile(dir, name, name, pw, time.Now()); e != nil {
 			t.Fatal(e)
 		}
 		c, e := openChatProfile(dir, pw)
@@ -88,15 +94,8 @@ func TestExplicitDialStatus(t *testing.T) {
 		return c
 	}
 	a, b := mk("alice"), mk("bob")
-	for _, pair := range [][2]*chatProfile{{a, b}, {b, a}} {
-		raw, e := pair[0].exportContact(pair[1].store.owner, time.Now())
-		if e != nil {
-			t.Fatal(e)
-		}
-		if e = pair[1].importContact(pair[0].store.owner, raw, time.Now()); e != nil {
-			t.Fatal(e)
-		}
-	}
+	testLinkAccounts(t, a, b, pw)
+
 	k, e := loadIdentity(filepath.Join(base, "other.key"))
 	if e != nil {
 		t.Fatal(e)

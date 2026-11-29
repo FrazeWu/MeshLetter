@@ -1,9 +1,9 @@
 # MeshLetter Go terminal client
 
 The Go terminal and Flutter desktop use the same account, authorization,
-history, file and network operations. The historical Rust terminal is
-not the current runtime and has not been upgraded to the new account
-or wire protocols.
+history, file and network operations. Only the unified signed account
+architecture is supported. Use `meshletter account --help` for account
+automation; the superseded `profile` command is not supported.
 
 ## Start
 
@@ -98,8 +98,8 @@ core's existing size and offline-spool limits apply.
 `meshletter --version` displays the installed SemVer tag;
 `meshletter update` checks the fixed public GitHub release sources.
 The interactive client checks in the background at startup and every
-24 hours while running, reporting confirmed newer releases at the next
-prompt. Use /update for a manual check, /update status to see the
+24 hours while running, reporting confirmed newer releases even while waiting at the main
+command prompt (not during password entry). Use /update for a manual check, /update status to see the
 policy, and /update off or /update on to persist a CLI-wide choice
 in ~/.meshletter/update-preferences.json. Start with --no-update to
 disable automatic checks for that session. The desktop preference

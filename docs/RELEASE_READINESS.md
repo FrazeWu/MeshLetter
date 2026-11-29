@@ -1,4 +1,4 @@
-# P2PChat Go release readiness — experimental local candidate
+# MeshLetter release readiness — experimental local candidate
 
 This is a developer acceptance checklist, not an independent security
 certification. A successful compile or local smoke test is not a public
@@ -63,7 +63,7 @@ approval, per-device signed registry monotonicity, authenticated HPKE
 envelopes, signed recipient receipts, bounded queues/frames/file storage,
 private local RPC pipes, and no default public nodes. Preserve hard
 protocol limits and reject untrusted dial targets. This pass rechecks the
-account mode under the runtime lock and again within legacy queue commits,
+approved account mode under the runtime lock,
 enforces local file admission limits in the durable transaction, and
 keeps cleanup separate from historical delivery evidence.
 
@@ -72,8 +72,8 @@ endpoint compromise can expose data and current keys; relay/mailbox/DHT
 operators observe IP/identity/relationship/timing metadata. Known
 revocations propagate when signed newer snapshots reach peers; network
 partitions delay cancellation and revocation. Local SQLite indexes and
-some legacy live-transfer filenames/metadata are not all encrypted
-although message bodies, file payloads, vault, legacy attachment archive,
+transfer metadata are not all encrypted
+although message bodies, file payloads, vault,
 and desktop network settings are sealed. File export/staging uses plaintext
 temporary files by explicit user selection; OS-level crashes and local
 malicious processes are outside the current threat model. Hard limits
@@ -86,7 +86,7 @@ remain required. No assurance of zero vulnerabilities.
 
 Do not publish as a production secure messenger until all required
 security, platform, GUI and WAN gates pass. No automatic deployment,
-Git push, account migration or App Store upload is authorized by this
+Git push or App Store upload is authorized by this
 build recipe. A checksum is an integrity aid, not a trusted release
 signature. Developer signing is not Apple notarization.
 

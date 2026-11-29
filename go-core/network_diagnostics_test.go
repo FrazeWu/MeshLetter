@@ -65,7 +65,7 @@ func TestQUICRelayFallbackAndReservationRestart(t *testing.T) {
 	makeProfile := func(name string) *chatProfile {
 		t.Helper()
 		dir := filepath.Join(root, name)
-		if _, e := registerProfile(dir, name, name, pass); e != nil {
+		if _, e := registerUnifiedProfile(dir, name, name, pass, time.Now()); e != nil {
 			t.Fatal(e)
 		}
 		c, e := openChatProfile(dir, pass)
@@ -76,15 +76,8 @@ func TestQUICRelayFallbackAndReservationRestart(t *testing.T) {
 		return c
 	}
 	a, b := makeProfile("alice"), makeProfile("bob")
-	for _, pair := range [][2]*chatProfile{{a, b}, {b, a}} {
-		raw, e := pair[0].exportContact(pair[1].store.owner, time.Now())
-		if e != nil {
-			t.Fatal(e)
-		}
-		if e = pair[1].importContact(pair[0].store.owner, raw, time.Now()); e != nil {
-			t.Fatal(e)
-		}
-	}
+	testLinkAccounts(t, a, b, pass)
+
 	k, e := loadIdentity(filepath.Join(root, "relay.key"))
 	if e != nil {
 		t.Fatal(e)
@@ -152,12 +145,11 @@ func TestQUICRelayFallbackAndReservationRestart(t *testing.T) {
 		t.Fatal("stale health check accepted")
 	}
 
-	if _, e = a.queue(b.store.owner, "first automatic circuit", time.Now()); e != nil {
+	if _, e = a.queueAccount(testAccountRoot(t, b), "first automatic circuit", time.Now()); e != nil {
 		t.Fatal(e)
 	}
 	wait("automatic circuit delivery", func() bool {
-		st, e := a.store.queueStatus(b.store.owner, time.Now())
-		return e == nil && st.Delivered == 1
+		return testDeliveredCount(a, testAccountRoot(t, b), 1)
 	})
 	hasCircuit := false
 	for _, c := range ar.state().Connections {
@@ -170,7 +162,7 @@ func TestQUICRelayFallbackAndReservationRestart(t *testing.T) {
 	}
 	closeRelay()
 	wait("stale address removed", func() bool { return len(ar.state().Relays) == 0 && len(br.state().Relays) == 0 })
-	if _, e = a.queue(b.store.owner, "second after relay restart", time.Now()); e != nil {
+	if _, e = a.queueAccount(testAccountRoot(t, b), "second after relay restart", time.Now()); e != nil {
 		t.Fatal(e)
 	}
 	openRelay(listen)
@@ -179,10 +171,9 @@ func TestQUICRelayFallbackAndReservationRestart(t *testing.T) {
 		return len(as.Relays) == 1 && len(bs.Relays) == 1 && as.RelayStatus[0].LastAttempt > old.LastAttempt
 	})
 	wait("delivery after relay restart", func() bool {
-		st, e := a.store.queueStatus(b.store.owner, time.Now())
-		return e == nil && st.Delivered == 2
+		return testDeliveredCount(a, testAccountRoot(t, b), 2)
 	})
-	hist, e := b.history(a.store.owner, 10, 0)
+	hist, e := b.accountHistory(testAccountRoot(t, a), 10, 0)
 	if e != nil || len(hist) != 2 {
 		t.Fatal("deduplication after relay restart", hist, e)
 	}

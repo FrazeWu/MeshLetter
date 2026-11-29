@@ -56,7 +56,7 @@ type accountAckBody struct {
 type accountAck = signedEvent[accountAckBody]
 
 func (c *chatProfile) initAccountChat() error {
-	_, e := c.store.db.Exec("CREATE TABLE IF NOT EXISTS account_chat(singleton INTEGER PRIMARY KEY CHECK(singleton=1),root TEXT NOT NULL); CREATE TABLE IF NOT EXISTS account_registries(root TEXT PRIMARY KEY,record BLOB NOT NULL); CREATE TABLE IF NOT EXISTS account_links(friend TEXT PRIMARY KEY,record BLOB NOT NULL); CREATE TABLE IF NOT EXISTS account_messages(author TEXT NOT NULL,id TEXT NOT NULL,sender TEXT NOT NULL,recipient TEXT NOT NULL,issued INTEGER NOT NULL,digest TEXT NOT NULL,sealed BLOB NOT NULL,PRIMARY KEY(author,id)); CREATE TABLE IF NOT EXISTS account_receipts(author TEXT NOT NULL,id TEXT NOT NULL,device TEXT NOT NULL,account TEXT NOT NULL,proof BLOB NOT NULL,PRIMARY KEY(author,id,device)); CREATE TABLE IF NOT EXISTS account_proof_sync(author TEXT NOT NULL,id TEXT NOT NULL,peer TEXT NOT NULL,device TEXT NOT NULL,PRIMARY KEY(author,id,peer,device)); CREATE TABLE IF NOT EXISTS account_config_sync(device TEXT NOT NULL,friend TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(device,friend)); CREATE TABLE IF NOT EXISTS account_policy(friend TEXT PRIMARY KEY,record BLOB NOT NULL); CREATE TABLE IF NOT EXISTS account_archive(author TEXT NOT NULL,id TEXT NOT NULL,friend TEXT NOT NULL,direction TEXT NOT NULL,ts INTEGER NOT NULL,status TEXT NOT NULL,sealed BLOB NOT NULL,PRIMARY KEY(author,id,friend,direction));")
+	_, e := c.store.db.Exec("CREATE TABLE IF NOT EXISTS account_chat(singleton INTEGER PRIMARY KEY CHECK(singleton=1),root TEXT NOT NULL); CREATE TABLE IF NOT EXISTS account_registries(root TEXT PRIMARY KEY,record BLOB NOT NULL); CREATE TABLE IF NOT EXISTS account_links(friend TEXT PRIMARY KEY,record BLOB NOT NULL); CREATE TABLE IF NOT EXISTS account_messages(author TEXT NOT NULL,id TEXT NOT NULL,sender TEXT NOT NULL,recipient TEXT NOT NULL,issued INTEGER NOT NULL,digest TEXT NOT NULL,sealed BLOB NOT NULL,PRIMARY KEY(author,id)); CREATE TABLE IF NOT EXISTS account_receipts(author TEXT NOT NULL,id TEXT NOT NULL,device TEXT NOT NULL,account TEXT NOT NULL,proof BLOB NOT NULL,PRIMARY KEY(author,id,device)); CREATE TABLE IF NOT EXISTS account_proof_sync(author TEXT NOT NULL,id TEXT NOT NULL,peer TEXT NOT NULL,device TEXT NOT NULL,PRIMARY KEY(author,id,peer,device)); CREATE TABLE IF NOT EXISTS account_config_sync(device TEXT NOT NULL,friend TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(device,friend)); CREATE TABLE IF NOT EXISTS account_policy(friend TEXT PRIMARY KEY,record BLOB NOT NULL);")
 	if e != nil {
 		return e
 	}
@@ -180,7 +180,7 @@ func (c *chatProfile) enableAccountChat(root peer.ID, now time.Time) error {
 		if _, e = tx.Exec("CREATE TABLE IF NOT EXISTS desktop_preferences(name TEXT PRIMARY KEY,sealed BLOB NOT NULL); CREATE TABLE IF NOT EXISTS file_limits(singleton INTEGER PRIMARY KEY CHECK(singleton=1),max_bytes INTEGER NOT NULL,total_bytes INTEGER NOT NULL,max_files INTEGER NOT NULL); DELETE FROM desktop_preferences WHERE name='network'; DELETE FROM file_limits"); e != nil {
 			return e
 		}
-		if e = c.legacyEmpty(tx); e != nil {
+		if e = c.requireUnusedDevice(tx); e != nil {
 			return e
 		}
 	}
@@ -339,10 +339,6 @@ func (c *chatProfile) accountFriendAllowed(tx *sql.Tx, local, friend peer.ID, is
 	} else if e != sql.ErrNoRows {
 		return e
 	}
-	denied, e := policyDenies(c.root, friend, issued)
-	if e != nil || denied {
-		return fmt.Errorf("blocked account friend")
-	}
 	return nil
 }
 func (c *chatProfile) accountSecret() []byte {
@@ -496,7 +492,7 @@ func (c *chatProfile) accountHistory(friend peer.ID, limit, offset int) ([]chatL
 	if e != nil {
 		return nil, e
 	}
-	rows, e := tx.Query("SELECT author,id,sender,recipient,issued,digest,sealed,0,'' FROM account_messages WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?) UNION ALL SELECT author,id,CASE direction WHEN 'outgoing' THEN ? ELSE friend END,CASE direction WHEN 'outgoing' THEN friend ELSE ? END,ts,'',sealed,1,status FROM account_archive WHERE friend=? ORDER BY 5 DESC,1,2 LIMIT ? OFFSET ?", root.String(), friend.String(), friend.String(), root.String(), root.String(), root.String(), friend.String(), limit, offset)
+	rows, e := tx.Query("SELECT author,id,sender,recipient,issued,digest,sealed FROM account_messages WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?) ORDER BY 5 DESC,1,2 LIMIT ? OFFSET ?", root.String(), friend.String(), friend.String(), root.String(), limit, offset)
 	if e != nil {
 		return nil, e
 	}
@@ -504,13 +500,11 @@ func (c *chatProfile) accountHistory(friend peer.ID, limit, offset int) ([]chatL
 		author, id, from, to, digest string
 		ts                           int64
 		sealed                       []byte
-		Archived                     bool
-		Status                       string
 	}
 	var records []record
 	for rows.Next() {
 		var r record
-		if e = rows.Scan(&r.author, &r.id, &r.from, &r.to, &r.ts, &r.digest, &r.sealed, &r.Archived, &r.Status); e != nil {
+		if e = rows.Scan(&r.author, &r.id, &r.from, &r.to, &r.ts, &r.digest, &r.sealed); e != nil {
 			rows.Close()
 			return nil, e
 		}
@@ -535,19 +529,6 @@ func (c *chatProfile) accountHistory(friend peer.ID, limit, offset int) ([]chatL
 		}
 	}
 	for _, r := range records {
-		if r.Archived {
-			dir := "incoming"
-			if r.from == root.String() {
-				dir = "outgoing"
-			}
-			line := archiveDeviceLine{author: r.author, id: r.id, friend: friend.String(), direction: dir, status: r.Status, ts: r.ts}
-			text, e := c.openDeviceArchive(line, r.sealed)
-			if e != nil {
-				return nil, e
-			}
-			out = append(out, chatLine{ID: r.id, Author: r.author, Direction: dir, Status: r.Status, Timestamp: r.ts, Text: text})
-			continue
-		}
 		m, e := c.openAccountMessage(r.sealed, r.author, r.id, r.digest)
 		if e != nil {
 			return nil, e
