@@ -1,0 +1,687 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:p2pchat_go_client/go_rpc.dart';
+import 'package:p2pchat_go_client/main.dart';
+import 'package:p2pchat_go_client/network_ui.dart';
+
+class FakeEngine implements LocalEngine {
+  final calls = <(String, Map<String, dynamic>)>[];
+  bool root = false;
+  bool imported = false;
+  List<Map<String, dynamic>> fixtureContacts = [];
+  List<Map<String, dynamic>> fixtureIndex = [];
+  List<Map<String, dynamic>> fixtureFiles = [];
+  Map<String, List<Map<String, dynamic>>> fixtureHistory = {};
+  Map<String, dynamic> presentation = {};
+
+  bool running = false;
+  bool rejectNextStart = false;
+  bool rejectValidation = false;
+  bool accountMode = false;
+  Map<String, dynamic> lastConfig = defaultNetworkConfig();
+  Map<String, dynamic> extraRuntime = {};
+  Map<String, dynamic> runtime() => {
+    'Running': running,
+    'Connections': [],
+    'RelayStatus': [],
+    'DialStatus': [],
+    'HolePunchEvents': [],
+    ...extraRuntime,
+  };
+  @override
+  Future<dynamic> call(
+    String op, [
+    Map<String, dynamic> args = const {},
+  ]) async {
+    calls.add((op, args));
+    switch (op) {
+      case 'register_account':
+        accountMode = true;
+        return {'DisplayName': 'Alice', 'Peer': 'local-verified-fingerprint'};
+      case 'register_join':
+        return {'DisplayName': 'Alice', 'Peer': 'local-verified-fingerprint'};
+      case 'register_root':
+        root = true;
+        return {'DisplayName': 'Root', 'Peer': 'root-verified-fingerprint'};
+      case 'register':
+      case 'unlock':
+        return {'DisplayName': 'Alice', 'Peer': 'local-verified-fingerprint'};
+      case 'account_mode':
+        return {
+          'Enabled': accountMode,
+          'AuthorityOnly': root,
+          'Active': true,
+          'ManagedAuthority': accountMode,
+          'DeviceCount': 1,
+          'Account': 'account-verified-fingerprint',
+        };
+      case 'contacts':
+        if (fixtureContacts.isNotEmpty) return fixtureContacts;
+        return imported
+            ? [
+                {'Peer': 'friend-verified-fingerprint', 'Status': 'active'},
+              ]
+            : [];
+      case 'runtime':
+        return runtime();
+      case 'network_load':
+        return lastConfig;
+      case 'network_save':
+        lastConfig = Map<String, dynamic>.from(args['network'] as Map);
+        return lastConfig;
+      case 'file_settings':
+        return {};
+      case 'conversation_presentation':
+        return presentation;
+      case 'conversation_present':
+        presentation[args['peer'] as String] = args['presentation'];
+        return presentation;
+      case 'conversation_index':
+        return fixtureIndex;
+      case 'conversation_read':
+        fixtureIndex = fixtureIndex
+            .map((r) => r['Peer'] == args['peer'] ? {...r, 'Unread': 0} : r)
+            .toList();
+        return true;
+      case 'queue':
+        final peer = args['peer'] as String;
+        fixtureHistory.putIfAbsent(peer, () => []).insert(0, {
+          'ID': 'sent-${calls.length}',
+          'Direction': 'outgoing',
+          'Status': 'pending',
+          'Text': args['text'],
+          'Timestamp': DateTime.now().millisecondsSinceEpoch,
+        });
+        return 'sent';
+
+      case 'network_validate':
+        if (rejectValidation) throw StateError('测试：无效配置');
+        return {
+          'Config': args['network'],
+          'Warnings': ['测试：核对节点身份'],
+        };
+      case 'start':
+        if (rejectNextStart) {
+          rejectNextStart = false;
+          throw StateError('测试：端口被占用');
+        }
+        running = true;
+        lastConfig = Map<String, dynamic>.from(args['network'] as Map);
+        return runtime();
+      case 'stop':
+        running = false;
+        return runtime();
+      case 'history':
+        final list = fixtureHistory[args['peer']] ?? [];
+        return list
+            .skip(args['offset'] as int? ?? 0)
+            .take(args['limit'] as int? ?? 100)
+            .toList();
+      case 'files':
+        return fixtureFiles;
+      case 'invite_preview':
+        return {
+          'Kind': 'contact',
+          'Peer': 'friend-verified-fingerprint',
+          'Local': 'local-verified-fingerprint',
+          'Expires': 1893456000000,
+          'Digest': 'verified-invite-digest',
+        };
+      case 'invite_apply':
+        imported = true;
+        return {'Kind': 'contact', 'Peer': 'friend-verified-fingerprint'};
+      default:
+        throw StateError('Unexpected $op');
+    }
+  }
+
+  @override
+  Future<void> close() async {}
+}
+
+Finder field(String label) => find.byWidgetPredicate(
+  (w) => w is TextField && w.decoration?.labelText == label,
+);
+
+Future<void> launch(WidgetTester tester, FakeEngine engine) async {
+  tester.view.physicalSize = const Size(1200, 1000);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    P2PChatApp(
+      initialProfile: '/tmp/new-go-profile',
+      engineFactory: () async => engine,
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> cleanup(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets(
+    'login shows only unlock fields; registration checks password confirmation',
+    (tester) async {
+      final engine = FakeEngine();
+      await launch(tester, engine);
+      expect(find.text('登录'), findsOneWidget);
+      expect(find.text('注册'), findsOneWidget);
+      expect(find.text('安全聊天 · 你的账户由自己保管'), findsOneWidget);
+      expect(field('用户名（小写字母开头，3–24 字符）'), findsNothing);
+      await tester.tap(find.text('注册'));
+      await tester.pumpAndSettle();
+      await tester.enterText(field('用户名（小写字母开头，3–24 字符）'), 'alice');
+      await tester.enterText(field('显示名称'), 'Alice');
+      await tester.enterText(field('密码（至少 8 个字符）'), 'test-only-password');
+      await tester.enterText(field('再次输入密码'), 'mismatch');
+      await tester.ensureVisible(find.text('注册并登录'));
+      await tester.tap(find.text('注册并登录'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('两次密码不一致'), findsOneWidget);
+      expect(engine.calls, isEmpty);
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets(
+    'offline root creation uses authority registration and dashboard',
+    (tester) async {
+      final engine = FakeEngine();
+      await launch(tester, engine);
+      await tester.tap(find.text('注册'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('高级选项'));
+      await tester.tap(find.text('高级选项'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('创建独立离线授权账户'));
+      await tester.tap(find.text('创建独立离线授权账户'));
+      await tester.pumpAndSettle();
+      await tester.enterText(field('用户名（小写字母开头，3–24 字符）'), 'alice-root');
+      await tester.enterText(field('显示名称'), 'Root');
+      await tester.enterText(field('密码（至少 8 个字符）'), 'test-only-password');
+      await tester.enterText(field('再次输入密码'), 'test-only-password');
+      await tester.ensureVisible(find.text('创建离线账户'));
+      await tester.tap(find.text('创建离线账户'));
+      await tester.pumpAndSettle();
+      expect(engine.calls.first.$1, 'register_root');
+      expect(find.text('账户授权中心'), findsOneWidget);
+      expect(find.text('导入并批准设备 / 好友邀请'), findsOneWidget);
+      expect(find.text('启动'), findsNothing);
+      expect(find.text('会话'), findsNothing);
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets(
+    'verified invitation confirmation is explicit and cancel makes no mutation',
+    (tester) async {
+      final engine = FakeEngine();
+      await launch(tester, engine);
+      await tester.enterText(field('密码'), 'test-only-password');
+      await tester.tap(find.text('登录账户'));
+      await tester.pumpAndSettle();
+      expect(find.text('开始安全聊天'), findsOneWidget);
+      Future<void> open() async {
+        await tester.tap(find.text('导入邀请开始聊天'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.enterText(field('邀请代码'), 'p2pchat:v1:fixture');
+        await tester.tap(find.text('检查邀请'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('friend-verified-fingerprint'), findsOneWidget);
+        final confirm = tester.widget<FilledButton>(
+          find.widgetWithText(FilledButton, '确认授权'),
+        );
+        expect(confirm.onPressed, isNull);
+      }
+
+      await open();
+      await tester.tap(find.text('取消'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(engine.calls.where((c) => c.$1 == 'invite_apply'), isEmpty);
+      await open();
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '确认授权'))
+            .onPressed,
+        isNotNull,
+      );
+      await tester.tap(find.text('确认授权'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      final applied = engine.calls.where((c) => c.$1 == 'invite_apply').single;
+      expect(applied.$2['peer'], 'friend-verified-fingerprint');
+      expect(applied.$2['text'], 'verified-invite-digest');
+      expect(applied.$2['contact'], 'p2pchat:v1:fixture');
+      expect(engine.imported, true);
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets('network form validates, reviews and saves without starting', (
+    tester,
+  ) async {
+    final engine = FakeEngine();
+    await launch(tester, engine);
+    await tester.enterText(field('密码'), 'test-only-password');
+    await tester.tap(find.text('登录账户'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('网络配置'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('监听方式'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('network-listen')),
+      '/ip4/127.0.0.1/udp/0/quic-v1',
+    );
+    await tester.tap(find.byKey(const ValueKey('network-check')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const ValueKey('network-checked')), findsOneWidget);
+    expect(find.textContaining('测试：核对节点身份'), findsOneWidget);
+    expect(
+      engine.calls.where((c) => c.$1 == 'start' || c.$1 == 'stop'),
+      isEmpty,
+    );
+    await tester.tap(find.byKey(const ValueKey('network-confirm')));
+    await tester.pumpAndSettle();
+    expect(engine.calls.where((c) => c.$1 == 'start'), isEmpty);
+    await tester.tap(find.text('启动'));
+    await tester.pumpAndSettle();
+    expect(engine.running, true);
+    expect(engine.lastConfig['listen'], '/ip4/127.0.0.1/udp/0/quic-v1');
+    await cleanup(tester);
+  });
+
+  testWidgets(
+    'invalid and cancelled configuration preserve running node; failed restart rolls back',
+    (tester) async {
+      final engine = FakeEngine();
+      await launch(tester, engine);
+      await tester.enterText(field('密码'), 'test-only-password');
+      await tester.tap(find.text('登录账户'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('启动'));
+      await tester.pumpAndSettle();
+      expect(engine.running, true);
+      Future<void> open() async {
+        await tester.tap(find.byTooltip('网络配置'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+      }
+
+      Future<void> check() async {
+        await tester.tap(find.byKey(const ValueKey('network-check')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+      }
+
+      await open();
+      engine.rejectValidation = true;
+      await check();
+      expect(find.textContaining('测试：无效配置'), findsOneWidget);
+      expect(engine.calls.where((c) => c.$1 == 'stop'), isEmpty);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      engine.rejectValidation = false;
+      await open();
+      await tester.enterText(
+        find.byKey(const ValueKey('network-listen')),
+        '/ip4/127.0.0.1/tcp/33333',
+      );
+      await check();
+      expect(find.text('确认应用并重启'), findsOneWidget);
+      engine.rejectNextStart = true;
+      await tester.tap(find.byKey(const ValueKey('network-confirm')));
+      await tester.pumpAndSettle();
+      expect(engine.running, true);
+      expect(engine.lastConfig['listen'], '/ip4/127.0.0.1/tcp/0');
+      expect(find.textContaining('已恢复旧配置'), findsOneWidget);
+      expect(engine.calls.where((c) => c.$1 == 'start').length, 3);
+      expect(engine.calls.where((c) => c.$1 == 'stop').length, 1);
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets(
+    'advanced JSON validates local schema and supports visual roundtrip',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NetworkConfigDialog(
+            initial: defaultNetworkConfig(),
+            accountMode: true,
+            running: false,
+            validate: (c) async => {'Config': c, 'Warnings': <String>[]},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('高级 JSON 编辑'));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('network-json'));
+      await tester.enterText(field, '{"unknown": true}');
+      await tester.tap(find.byKey(const ValueKey('network-check')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('未知网络配置字段'), findsOneWidget);
+      await tester.enterText(
+        field,
+        '{"listen":"/ip4/127.0.0.1/udp/0/quic-v1","nat":true}',
+      );
+      await tester.tap(find.text('返回可视化表单'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('network-listen')))
+            .controller!
+            .text,
+        '/ip4/127.0.0.1/udp/0/quic-v1',
+      );
+      expect(
+        tester
+            .widget<SwitchListTile>(
+              find.widgetWithText(SwitchListTile, 'NAT 自动映射 / DCUtR'),
+            )
+            .value,
+        true,
+      );
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets(
+    'status dialog updates live and distinguishes direct dialing from hole punch',
+    (tester) async {
+      final engine = FakeEngine();
+      await launch(tester, engine);
+      await tester.enterText(field('密码'), 'test-only-password');
+      await tester.tap(find.text('登录账户'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('启动'));
+      await tester.pumpAndSettle();
+      engine.extraRuntime = {
+        'NAT': true,
+        'HolePunchEnabled': true,
+        'Connections': [
+          {
+            'Peer': 'remote1',
+            'Path': 'direct',
+            'RemoteAddress': '/ip4/127.0.0.1/udp/1234/quic-v1',
+          },
+          {
+            'Peer': 'remote2',
+            'Path': 'relay',
+            'RemoteAddress': '/ip4/127.0.0.1/tcp/1234/p2p-circuit',
+          },
+        ],
+        'RelayStatus': [
+          {
+            'Peer': 'relay',
+            'State': 'reserved',
+            'Expires': 1893456000000,
+            'VerifiedAt': 1893455900000,
+          },
+        ],
+        'HolePunchEvents': [
+          {
+            'Peer': 'remote1',
+            'Event': 'DirectDial',
+            'Success': true,
+            'At': 1893455900000,
+          },
+        ],
+      };
+      await tester.tap(find.byTooltip('实时网络状态'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('刷新'));
+      await tester.pumpAndSettle();
+      expect(find.text('直连 1 条'), findsOneWidget);
+      expect(find.text('中继路径 1 条'), findsOneWidget);
+      expect(find.text('预约有效 1'), findsOneWidget);
+      expect(find.text('直接拨号成功（非打洞证明）'), findsOneWidget);
+      expect(find.text('DCUtR 打洞成功'), findsNothing);
+      engine.extraRuntime['HolePunchEvents'] = [
+        {
+          'Peer': 'remote1',
+          'Event': 'EndHolePunch',
+          'Success': true,
+          'At': 1893455900001,
+        },
+      ];
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('DCUtR 打洞成功'), findsOneWidget);
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets(
+    'polished conversations use real previews, pin, local nicknames, search and isolated drafts',
+    (tester) async {
+      const alice = 'friend-alpha-fingerprint';
+      const bob = 'friend-bravo-fingerprint';
+      final engine = FakeEngine()
+        ..fixtureContacts = [
+          {'Peer': alice, 'Status': 'active'},
+          {'Peer': bob, 'Status': 'active'},
+        ]
+        ..fixtureIndex = [
+          {
+            'Peer': alice,
+            'LastTimestamp': 1795940000000,
+            'Unread': 2,
+            'LastRow': 4,
+          },
+          {
+            'Peer': bob,
+            'LastTimestamp': 1795941000000,
+            'Unread': 0,
+            'LastRow': 0,
+          },
+        ]
+        ..fixtureHistory = {
+          alice: [
+            {
+              'ID': 'm1',
+              'Text': '研究会议安排',
+              'Direction': 'incoming',
+              'Status': 'received',
+              'Timestamp': 1795940000000,
+            },
+          ],
+          bob: [
+            {
+              'ID': 'm2',
+              'Text': '文件已发送',
+              'Direction': 'outgoing',
+              'Status': 'delivered',
+              'Timestamp': 1795941000000,
+            },
+          ],
+        };
+      await launch(tester, engine);
+      await tester.enterText(field('密码'), 'test-only-password');
+      await tester.tap(find.text('登录账户'));
+      await tester.pumpAndSettle();
+      expect(find.text('研究会议安排'), findsOneWidget);
+      expect(find.text('我：文件已发送'), findsOneWidget);
+      await tester.tap(find.text('未读 2'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('conversation-$bob')), findsNothing);
+      await tester.tap(find.text('全部'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('conversation-$alice')));
+      await tester.pumpAndSettle();
+      final composer = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == '输入消息，离线时自动排队',
+      );
+      await tester.enterText(composer, 'alpha only draft');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('conversation-$bob')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(composer).controller!.text, isEmpty);
+      await tester.enterText(composer, 'bravo draft');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('conversation-$alice')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(composer).controller!.text,
+        'alpha only draft',
+      );
+      await tester.tap(find.byTooltip('更多会话操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('编辑本地备注'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.enterText(field('备注名称（留空恢复 Peer ID）'), '研究伙伴');
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(engine.presentation[alice]['alias'], '研究伙伴');
+      expect(find.text('研究伙伴'), findsWidgets);
+      await tester.tap(find.byTooltip('更多会话操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('置顶会话'));
+      await tester.pumpAndSettle();
+      expect(engine.presentation[alice]['pinned'], true);
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('conversation-$alice'))).dy,
+        lessThan(
+          tester.getTopLeft(find.byKey(const ValueKey('conversation-$bob'))).dy,
+        ),
+      );
+      await tester.tap(find.byTooltip('搜索聊天记录'));
+      await tester.pumpAndSettle();
+      final search = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == '搜索已加载消息',
+      );
+      await tester.enterText(search, 'not present');
+      await tester.pumpAndSettle();
+      expect(find.text('未找到匹配消息'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭消息搜索'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '发送'));
+      await tester.pumpAndSettle();
+      expect(engine.calls.where((c) => c.$1 == 'queue').single.$2, {
+        'peer': alice,
+        'text': 'alpha only draft',
+      });
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets(
+    'adaptive 420 pixel dark chat and file layout keeps controls usable',
+    (tester) async {
+      const peer = 'friend-compact-fingerprint';
+      final engine = FakeEngine()
+        ..fixtureContacts = [
+          {'Peer': peer, 'Status': 'active'},
+        ]
+        ..fixtureFiles = [
+          {
+            'ID': 'file-1',
+            'Peer': peer,
+            'Name': '研究报告与实验结果.xlsx',
+            'Direction': 'incoming',
+            'Size': 1024,
+            'Chunks': 1,
+            'TotalChunks': 1,
+            'State': 'confirmed',
+          },
+        ]
+        ..presentation = {
+          peer: {'alias': '研究伙伴', 'pinned': true},
+        };
+      await launch(tester, engine);
+      tester.view.physicalSize = const Size(420, 820);
+      await tester.pumpAndSettle();
+      await tester.enterText(field('密码'), 'test-only-password');
+      await tester.tap(find.text('登录账户'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('conversation-$peer')));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('返回会话列表'), findsOneWidget);
+      expect(find.byTooltip('发送文件'), findsOneWidget);
+      await tester.tap(find.byTooltip('返回会话列表'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('conversation-$peer')), findsOneWidget);
+      await tester.tap(find.byTooltip('文件'));
+      await tester.pumpAndSettle();
+      expect(find.text('文件管理'), findsOneWidget);
+      expect(find.text('研究报告与实验结果.xlsx'), findsOneWidget);
+      final fileSearch = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == '搜索文件名或联系人',
+      );
+      await tester.enterText(fileSearch, 'unmatched');
+      await tester.pumpAndSettle();
+      expect(find.text('暂无匹配文件'), findsOneWidget);
+      await tester.tap(find.byTooltip('设置'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('深色'));
+      await tester.tap(find.text('深色'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+        ThemeMode.dark,
+      );
+      expect(tester.takeException(), isNull);
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets(
+    'normal registration requires eight characters and automatically creates one account device',
+    (tester) async {
+      final engine = FakeEngine();
+      await launch(tester, engine);
+      await tester.tap(find.text('注册'));
+      await tester.pumpAndSettle();
+      expect(find.text('账户用途'), findsNothing);
+      expect(find.text('独立单设备聊天'), findsNothing);
+      await tester.enterText(field('用户名（小写字母开头，3–24 字符）'), 'alice');
+      await tester.enterText(field('显示名称'), 'Alice');
+      await tester.enterText(field('密码（至少 8 个字符）'), '1234567');
+      await tester.enterText(field('再次输入密码'), '1234567');
+      await tester.ensureVisible(find.text('注册并登录'));
+      await tester.tap(find.text('注册并登录'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('密码至少 8 个字符'), findsOneWidget);
+      expect(engine.calls, isEmpty);
+      await tester.enterText(field('密码（至少 8 个字符）'), '12345678');
+      await tester.enterText(field('再次输入密码'), '12345678');
+      await tester.tap(find.text('注册并登录'));
+      await tester.pumpAndSettle();
+      expect(engine.calls.first.$1, 'register_account');
+      expect(engine.calls.first.$2['password'], '12345678');
+      expect(find.text('开始安全聊天'), findsOneWidget);
+      expect(find.byTooltip('退出登录'), findsOneWidget);
+      await tester.tap(find.byTooltip('账户与设备授权'));
+      await tester.pumpAndSettle();
+      expect(find.text('设备管理（1 台）'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      await cleanup(tester);
+    },
+  );
+}

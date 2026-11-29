@@ -1,0 +1,78 @@
+# MeshLetter
+
+**Private conversations. Your own network.**
+
+[简体中文](README.zh-CN.md) · [Architecture](docs/ARCHITECTURE.md) · [Go core](go-core/README.md) · [Security and release readiness](docs/RELEASE_READINESS.md)
+
+MeshLetter is an experimental, open-source, decentralized messaging application. It uses a Go networking core and a Flutter desktop client. No centrally hosted account, directory or message service is required. Optional, explicitly configured peer-operated relays and encrypted mailboxes help when direct communication is unavailable.
+
+> Developer preview, not a production-secure messenger. Do not use it for sensitive communications or expose infrastructure publicly without review.
+
+## Features
+
+- Local encrypted accounts; ordinary registration creates an account identity and the first independently keyed device.
+- Explicitly approved additional devices, signed device registries and revocation.
+- Signed contact invitations, one-to-one text messages and recipient-signed delivery receipts.
+- Authenticated peer connections using libp2p TCP or QUIC; optional relay, discovery and NAT traversal.
+- Encrypted offline message and file spooling through explicitly trusted nodes.
+- File invitations, explicit acceptance, chunk resume and verified file export.
+- Desktop conversations, local nicknames, pinning, unread filters, history search, light/dark themes and responsive layouts.
+
+Offline storage is not a delivery receipt. Delivery is not a remote read receipt. Device approvals and revocations propagate when signed updates reach peers.
+
+## Platform status
+
+| Platform | Status |
+| --- | --- |
+| macOS (Apple Silicon) | Native desktop registration, invitations, loopback QUIC messaging, file acceptance/export and login tested |
+| Linux | Core cross-compiled; native desktop and WAN acceptance incomplete |
+| Windows | Core cross-compiled; private storage and native client acceptance incomplete |
+| Android / iOS | In-process mobile bridge and native client acceptance planned |
+
+## Build locally
+
+Install Go 1.27.4 or compatible newer toolchain, Flutter with Dart 3.12.2 or compatible, Xcode and its macOS build tools. Fetch the pinned dependencies once, then build using the checked-in script:
+
+```sh
+git clone https://github.com/FrazeWu/MeshLetter.git
+cd MeshLetter
+cd go-core
+go mod download
+go test -race ./...
+go vet ./...
+cd ../clients/go_flutter
+flutter pub get
+./tool/build_macos.sh release
+open build/macos/Build/Products/Release/p2pchat_go_client.app
+```
+
+The app is locally ad hoc signed, not notarized. The internal executable names, invitation prefix, bundle identifier and database formats are retained for compatibility with P2PChat.
+
+### First conversation
+
+1. Register on each device. New accounts require at least eight password characters; use a long, unique passphrase in practice.
+2. Exchange account IDs through an independently trusted channel.
+3. Create a signed friend invitation and confirm the full account ID on import.
+4. In network settings, configure an authorized reachable peer address or explicitly trusted relay/mailbox. Start the local networking node.
+5. Open the conversation and send a message. Offline delivery requires configured and authorized mailbox infrastructure.
+
+On the first device, the independently encrypted account signing vault remains local. To link a new device, use the existing-account association flow and explicitly approve its signed pairing request on the signing device. Pairing does not transfer the signing key. Back up the encrypted account directory securely; loss of the signing vault can prevent new authorizations.
+
+## Repository layout
+
+| Directory | Purpose |
+| --- | --- |
+| `go-core/` | Current Go networking, identity, encryption, local storage and tests |
+| `clients/go_flutter/` | Current Flutter desktop client, local RPC and build tooling |
+| `src/`, `clients/flutter/`, `tests/` | Legacy Rust implementation and migration fixtures (not required by the current runtime) |
+| `docs/` | Protocol, architecture, historical results and release gates |
+
+## Security limitations
+
+Read [SECURITY.md](SECURITY.md) and the [release readiness checklist](docs/RELEASE_READINESS.md). Independent security review, broader WAN testing, mobile support, and Windows secure storage remain incomplete. HPKE message encryption is not a forward-secure ratchet. Relay/mailbox/discovery operators can observe network metadata. Endpoint compromise and delayed revocation remain risks. Some local metadata is not encrypted.
+
+No production infrastructure or real user profiles are included in this repository.
+
+## License
+
+MeshLetter project-owned source is licensed under **AGPL-3.0-only**. See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md). Dependencies and third-party components retain their own license terms. This first public preview is source-only; redistribution of compiled bundles awaits dependency/asset compliance review.

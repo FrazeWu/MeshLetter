@@ -1,0 +1,42 @@
+/target/
+.p2pchat/
+*.key
+*.log
+.DS_Store
+
+# Python test artifacts
+__pycache__/
+
+/.toolchain/
+
+# Go migration local identities and build artifacts
+.p2pchat-go/
+.p2pchat-go-profile/
+/go-core/p2pchat-go
+/go-core/p2pchat-go.exe
+.p2pchat-go-mailbox/
+.p2pchat-go-relay/
+.p2pchat-go-discovery/
+
+# Local non-published release candidates
+/release-candidates/
+
+# Private local data and credentials
+.env
+.env.*
+*.pem
+*.p12
+*.pfx
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+vault.json
+go-profile-v1
+go-pending-account
+go-authority-only
+.account-authority/
+*.p2pchat
+*.zip
+*.tar.gz
