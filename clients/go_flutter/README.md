@@ -265,7 +265,8 @@ an update notice nor a checksum establishes a trusted signed installer.
 For each release, update lib/release_version.dart with the exact public
 SemVer tag (without v) and pubspec.yaml with its numeric platform version
 and a monotonically increasing build number. The current release is
-v0.1.0-alpha.2, platform version 0.1.0+2. Run the update tests and the
+v0.1.0-alpha.3, platform version 0.1.0+3. Keep the Go CLI version
+in go-core/cli_updates.go equal to the public tag. Run the update tests and the
 optional live diagnostic before tagging:
 
     flutter test --no-pub test/update_checker_test.dart

@@ -1,0 +1,116 @@
+# MeshLetter Go terminal client
+
+The Go terminal and Flutter desktop use the same account, authorization,
+history, file and network operations. The historical Rust terminal is
+not the current runtime and has not been upgraded to the new account
+or wire protocols.
+
+## Start
+
+From the repository's go-core directory:
+
+```sh
+go build -o meshletter .
+./meshletter chat
+```
+
+The default CLI directory is ~/.meshletter/profiles/default. Registration
+creates the directory; use a distinct nonexistent path to register a
+second account, and the same path to log back in. For an existing Go
+profile, specify its exact path using `chat --dir PATH`. Desktop app
+sandbox profiles and CLI default profiles are separate by default.
+Never run two network runtimes for the same device.
+
+```text
+/h
+/help
+/register alice Alice
+/id
+/logout
+/login
+```
+
+Enter and confirm your new password when prompted (minimum eight
+Unicode code points; maximum 512 UTF-8 bytes). Existing passwords are
+unchanged. The login action is local and does not start the network.
+Passwords are hidden when using a real terminal.
+
+## Contact and device association
+
+Exchange complete account IDs over a trusted independent channel.
+From the original signing device, run `/invite ACCOUNT_ID`, confirm
+the local password and share the signed invitation with the intended
+friend. The friend uses `/import CODE` (or `/import` and paste at
+the prompt). Inspect the verified full peer ID, then type YES only
+after verification. A friend invitation generates a mutual signed
+reply that must be imported by the original sender. The code is
+contained in the JSON reply's Code field.
+
+On a new device, use `/join ACCOUNT_ID USERNAME DEVICE_NAME`, then
+`/pair ACCOUNT_ID DEVICE_NAME`. Have the original signing device
+import the pairing request and approve it; import its signed reply
+on the new device. Pending devices cannot start networking. Device
+counts come from signed grants. The signing vault stays on the
+original signing device; it is not copied by pairing.
+
+## Network and chat
+
+`/network` shows the saved config. `/network-config JSON` validates and
+saves it. Example for a disposable loopback listener:
+
+```text
+/network-config {"listen":"/ip4/127.0.0.1/tcp/0"}
+/start
+/status
+```
+
+Use a verified peer's full multiaddr in the connect array to connect
+two different authorized devices. Other fields are mailboxes, relays,
+nat, autoSync, fileRelay, bootstrap and discoverCidrs. Use explicit
+trusted infrastructure only. Stop the node before changing config.
+No public node is built in.
+
+```text
+/contacts
+/use ACCOUNT_ID
+Hello
+/send /literal-text
+/history
+/watch 30
+/read
+```
+
+Plain input queues a message for the selected contact. Slash-prefixed
+text requires /send. /watch polls the selected history for a bounded
+1..120 seconds and prints a fresh snapshot on change; it is not a
+full-screen TUI or a remote typing/read/presence indicator.
+Use /alias, /pin and /unpin for local presentation. /read marks
+the selected conversation through the last displayed history snapshot.
+
+File commands are /file PATH, /accept MESSAGE_ID, /files,
+/save TRANSFER_ID PATH, /cancel TRANSFER_ID and /purge TRANSFER_ID.
+Use /quota for local storage limits. File acceptance remains explicit,
+exports verify content and never overwrite an existing file. The
+core's existing size and offline-spool limits apply.
+
+## Updates
+
+`meshletter --version` displays the installed SemVer tag;
+`meshletter update` checks the fixed public GitHub release sources.
+The interactive client checks in the background at startup and every
+24 hours while running, reporting confirmed newer releases at the next
+prompt. Use /update for a manual check, /update status to see the
+policy, and /update off or /update on to persist a CLI-wide choice
+in ~/.meshletter/update-preferences.json. Start with --no-update to
+disable automatic checks for that session. The desktop preference
+is separate. No account or message data is sent, no code is downloaded
+or installed, and preview clients may fall back to the official Atom
+feed when anonymous API requests are rate-limited.
+
+## Verification
+
+Run `go test -race ./...`, `go vet ./...` and
+`python3 tests/terminal_smoke.py ./meshletter` from go-core. The
+interactive smoke test uses only disposable local accounts. Refer to
+the release readiness document for uncompleted native-platform,
+security and WAN gates.

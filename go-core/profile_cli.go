@@ -38,15 +38,26 @@ func readPassword(r *bufio.Reader, prompt string) ([]byte, error) {
 	return readLine(r, 512)
 }
 func printJSON(v any) error { return json.NewEncoder(os.Stdout).Encode(v) }
+
+const profileCommandHelp = "profile commands: migrate, migrate-root, migrate-device, account-mode, account-enable, account-grant, account-import, account-registry, account-registry-export, account-mail-card, account-mail-import, account-mail-list, account-resync, register-account, register-join, register-root, register (legacy), login, chat, id, contact, add, queue, history, contacts, status, run, block, reopen, file-send, file-accept, file-save, file-cancel, files, device-request, device-approve, device-revoke, device-refresh, device-list, device-import, device-check"
+
 func runProfile(args []string) error {
 	f := flag.NewFlagSet("profile", flag.ContinueOnError)
 	root := f.String("dir", ".p2pchat-go-profile", "profile directory")
+	f.Usage = func() { fmt.Fprintln(f.Output(), profileCommandHelp); f.PrintDefaults() }
 	if e := f.Parse(args); e != nil {
 		return e
 	}
 	args = f.Args()
+	if len(args) > 0 && (args[0] == "chat" || args[0] == "login") {
+		opts := []string{"--dir", *root}
+		if args[0] == "login" {
+			opts = append(opts, "--login")
+		}
+		return runTerminal(append(opts, args[1:]...))
+	}
 	if len(args) == 0 {
-		return fmt.Errorf("profile commands: migrate, migrate-root, migrate-device, account-mode, account-enable, account-grant, account-import, account-registry, account-registry-export, account-mail-card, account-mail-import, account-mail-list, account-resync, register, id, contact, add, queue, history, contacts, status, run, block, reopen, file-send, file-accept, file-save, file-cancel, files, device-request, device-approve, device-revoke, device-refresh, device-list, device-import, device-check")
+		return fmt.Errorf("%s", profileCommandHelp)
 	}
 	cmd := args[0]
 	f = flag.NewFlagSet(cmd, flag.ContinueOnError)
@@ -82,7 +93,7 @@ func runProfile(args []string) error {
 		return fmt.Errorf("unexpected arguments")
 	}
 	switch cmd {
-	case "migrate-root", "migrate-device", "account-mail-card", "account-mail-import", "account-mail-list", "account-resync", "account-mode", "account-enable", "account-grant", "account-import", "account-registry", "account-registry-export", "migrate", "register", "id", "contact", "add", "queue", "history", "contacts", "status", "run", "block", "reopen", "file-send", "file-accept", "file-save", "file-cancel", "files", "device-request", "device-approve", "device-revoke", "device-refresh", "device-list", "device-import", "device-check":
+	case "migrate-root", "migrate-device", "account-mail-card", "account-mail-import", "account-mail-list", "account-resync", "account-mode", "account-enable", "account-grant", "account-import", "account-registry", "account-registry-export", "migrate", "register", "register-account", "register-join", "register-root", "id", "contact", "add", "queue", "history", "contacts", "status", "run", "block", "reopen", "file-send", "file-accept", "file-save", "file-cancel", "files", "device-request", "device-approve", "device-revoke", "device-refresh", "device-list", "device-import", "device-check":
 	default:
 		return fmt.Errorf("unknown profile command")
 	}
@@ -126,7 +137,7 @@ func runProfile(args []string) error {
 		}
 		return printJSON(report)
 	}
-	if cmd == "register" {
+	if cmd == "register" || cmd == "register-account" || cmd == "register-join" || cmd == "register-root" {
 		if term.IsTerminal(int(os.Stdin.Fd())) {
 			confirm, e := readPassword(r, "Confirm password: ")
 			if e != nil {
@@ -137,7 +148,17 @@ func runProfile(args []string) error {
 				return fmt.Errorf("password mismatch")
 			}
 		}
-		p, e := registerProfile(dir, *name, *display, pw)
+		var p accountProfile
+		switch cmd {
+		case "register-account":
+			p, e = registerUnifiedProfile(dir, *name, *display, pw, time.Now())
+		case "register-join":
+			p, e = registerJoiningDevice(dir, *name, *display, *account, pw)
+		case "register-root":
+			p, e = registerProfileRole(dir, *name, *display, pw, true)
+		default:
+			p, e = registerProfile(dir, *name, *display, pw)
+		}
 		if e != nil {
 			return e
 		}

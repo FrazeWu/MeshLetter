@@ -12,7 +12,22 @@ go vet ./...
 python3 tests/profile_smoke.py ./p2pchat-go
 ```
 
-## Two local accounts
+## Interactive MeshLetter client (current)
+
+Build with `go build -o meshletter .`, then run `./meshletter chat`.
+Both `/h` and `/help` list the interactive commands. Ordinary registration
+uses `/register USERNAME DISPLAY NAME` (unified account, eight-character
+password minimum). `/login` opens a local profile; `/join` creates a
+pending device. See [Terminal guide](../docs/TERMINAL_GO.md).
+
+The low-level commands below intentionally retain their previous behavior:
+`profile register` is legacy standalone registration. Use
+`profile register-account --name NAME --display DISPLAY` for the new
+account type, `profile register-join --account ROOT_ID --name NAME
+--display DISPLAY` for a pending device, and `profile login` for an
+interactive session that prompts for the existing profile password.
+
+## Two local accounts (legacy standalone example)
 
 Use separate, previously nonexistent profile directories (their parent must exist). Passwords are prompted without echo on a terminal. Do not put passwords on the command line. The commands below return account Peer IDs in JSON; replace ALICE_ID and BOB_ID with the verified IDs.
 

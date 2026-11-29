@@ -20,6 +20,28 @@ MeshLetter is an experimental, open-source, decentralized messaging application.
 
 Offline storage is not a delivery receipt. Delivery is not a remote read receipt. Device approvals and revocations propagate when signed updates reach peers.
 
+## Terminal client
+
+The current Go core also provides an interactive terminal client, using
+the same local RPC operations and profile format as the desktop client.
+
+```sh
+cd go-core
+go build -o meshletter .
+./meshletter chat
+```
+
+Type `/h` or `/help` for the complete command list. Use `/register alice Alice`
+to create a unified account, or `/login` for an existing local profile.
+Passwords are prompted rather than passed as command arguments. By default
+the CLI uses `~/.meshletter/profiles/default`; use `chat --dir PATH` to
+select another profile, including an explicitly chosen existing Go
+desktop profile. Do not start a second network runtime on the same device.
+
+See [Terminal guide](docs/TERMINAL_GO.md) for signed invitations, device
+association, network configuration, history, file transfers and updates.
+The existing low-level `profile` commands remain compatible.
+
 ## Updates
 
 The desktop client checks GitHub Releases on startup and every 24 hours while running. A new-version indicator opens the release notes; automatic checks can be disabled in Software updates. No account data is sent, and no automatic download or installation is performed. Preview clients also support the public Releases Atom feed when anonymous API access is rate-limited.

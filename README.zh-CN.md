@@ -16,6 +16,23 @@ MeshLetter 使用 Go 网络核心和 Flutter 桌面客户端，支持本地加�
 
 macOS（Apple Silicon）已通过原生窗口与真实本地通信测试。Linux、Windows 完整原生验收及移动端仍未完成。未内置公共节点，不保证任意网络下自动建立直连。
 
+## 命令行版
+
+```sh
+cd go-core
+go build -o meshletter .
+./meshletter chat
+```
+
+输入 `/h` 或 `/help` 查看全部命令。普通注册使用
+`/register alice Alice`，已有本地账户使用 `/login`，新设备使用
+`/join ACCOUNT_ID USERNAME DEVICE_NAME` 并完成签名授权。
+默认目录为 `~/.meshletter/profiles/default`，也可通过
+`chat --dir PATH` 选择已有 Go 账户目录。终端和桌面版使用同一核心
+与账户格式，不要同时启动同一设备的两个网络节点。
+
+详见 [Go 命令行指南](docs/TERMINAL_GO.md)。
+
 ## 软件更新
 
 应用启动时及运行期间每 24 小时自动检测 GitHub 发布版本。发现新版本后显示提醒，点击可查看发布说明；设置中可关闭自动检测或手动检查。检测不上传账号、联系人、密码或消息，不自动下载安装。预览版在 GitHub API 限流时可使用官方发布订阅源。
