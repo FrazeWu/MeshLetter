@@ -100,6 +100,14 @@ class FakeEngine implements LocalEngine {
           'Config': args['network'],
           'Warnings': ['测试：核对节点身份'],
         };
+      case 'start_saved':
+        if (lastConfig['autoStart'] != true) return runtime();
+        if (rejectNextStart) {
+          rejectNextStart = false;
+          throw StateError('测试：自动联网失败');
+        }
+        running = true;
+        return runtime();
       case 'start':
         if (rejectNextStart) {
           rejectNextStart = false;
@@ -682,6 +690,88 @@ void main() {
       await tester.tapAt(const Offset(5, 5));
       await tester.pumpAndSettle();
       await cleanup(tester);
+    },
+  );
+  testWidgets('saved auto-start is opt-in; failure leaves local account open', (
+    tester,
+  ) async {
+    final engine = FakeEngine()
+      ..lastConfig = {...defaultNetworkConfig(), 'autoStart': true}
+      ..rejectNextStart = true;
+    await launch(tester, engine);
+    await tester.enterText(field('密码'), 'test-only-password');
+    await tester.tap(find.text('登录账户'));
+    await tester.pumpAndSettle();
+    expect(engine.calls.where((c) => c.$1 == 'start_saved').length, 1);
+    expect(engine.running, false);
+    expect(find.textContaining('自动联网失败，仍可离线使用'), findsOneWidget);
+    expect(find.byTooltip('退出登录'), findsOneWidget);
+    await tester.tap(find.text('启动'));
+    await tester.pumpAndSettle();
+    expect(engine.running, true);
+    await cleanup(tester);
+  });
+  testWidgets('quick LAN setup saves only after confirmation and starts', (
+    tester,
+  ) async {
+    final engine = FakeEngine();
+    await launch(tester, engine);
+    await tester.enterText(field('密码'), 'test-only-password');
+    await tester.tap(find.text('登录账户'));
+    await tester.pumpAndSettle();
+    expect(
+      engine.calls.where((c) => c.$1 == 'start_saved' || c.$1 == 'start'),
+      isEmpty,
+    );
+    await tester.tap(find.byTooltip('快速联网'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('局域网'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('quick-network-check')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(
+      engine.calls.where((c) => c.$1 == 'network_save' || c.$1 == 'start'),
+      isEmpty,
+    );
+    await tester.tap(find.byKey(const ValueKey('quick-network-confirm')));
+    await tester.pumpAndSettle();
+    expect(engine.running, true);
+    expect(engine.lastConfig['lanDiscovery'], true);
+    expect(engine.lastConfig['autoStart'], true);
+    expect(engine.lastConfig['nat'], false);
+    expect(engine.lastConfig['relays'], isEmpty);
+    await cleanup(tester);
+  });
+  testWidgets(
+    'trusted-node import does not allow implicit NAT or other config fields',
+    (tester) async {
+      var validations = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: QuickNetworkDialog(
+              initial: defaultNetworkConfig(),
+              validate: (v) async {
+                validations++;
+                return {'Config': v, 'Warnings': []};
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('可信节点'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('quick-node-config')),
+        '{"nat":true,"relays":[]}',
+      );
+      await tester.tap(find.byKey(const ValueKey('quick-network-check')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('仅支持可信节点提供'), findsOneWidget);
+      expect(validations, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
     },
   );
 }

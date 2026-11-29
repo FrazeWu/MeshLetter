@@ -32,7 +32,7 @@ Never run two network runtimes for the same device.
 
 Enter and confirm your new password when prompted (minimum eight
 Unicode code points; maximum 512 UTF-8 bytes). Existing passwords are
-unchanged. The login action is local and does not start the network.
+unchanged. Login opens the local vault. Networking does not start unless explicitly enabled in the saved per-account policy.
 Passwords are hidden when using a real terminal.
 
 ## Contact and device association
@@ -52,6 +52,29 @@ import the pairing request and approve it; import its signed reply
 on the new device. Pending devices cannot start networking. Device
 counts come from signed grants. The signing vault stays on the
 original signing device; it is not copied by pairing.
+
+## Quick network setup
+
+Use /network-lan to confirm replacing saved routes with private IPv4
+LAN-only discovery, start the node and opt in to future login auto-start.
+Stop an existing node first. The mode binds private addresses on selected
+multicast-capable interfaces and advertises the device ID and those
+addresses through mDNS. It connects only known signed account devices,
+does not automatically trust strangers, and disallows NAT, relay,
+mailbox, DHT and explicit connect routes in this preset. Restart the
+network after an interface change. Local-network permissions, multicast
+filtering or isolated Wi-Fi clients can prevent discovery.
+
+Use /autostart on or /autostart off for the saved policy and /autostart
+to inspect it. Turning it on requires confirmation. A failed auto-start
+does not close the unlocked account. /stop stops this session's node;
+future logins follow the saved policy. For scriptable opt-in LAN use
+meshletter account --dir PATH run --lan-discovery.
+
+For Internet nodes, the desktop quick import accepts only relays and
+mailboxes arrays. CLI users may use /network-config JSON with verified
+node routes, and /autostart on. There are no preconfigured public nodes.
+Neither the import nor a discovered address confers authorization.
 
 ## Network and chat
 

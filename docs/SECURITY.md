@@ -16,7 +16,13 @@ device receipts establish persisted delivery rather than human reading.
 File chunks bind the manifest and position; export verifies the full
 hash and must not overwrite existing files.
 
-Operators may observe IP, identity, routing and timing metadata.
+Operators may observe IP, identity, routing and timing metadata. Opt-in
+LAN discovery also exposes the device identity and private listener
+addresses to other devices on selected multicast-capable LANs. mDNS
+records are untrusted location hints; authenticated libp2p identity and
+current account message authorization remain required. A malicious LAN
+participant can send misleading discovery hints or cause availability
+problems. LAN discovery does not guarantee anonymity.
 Endpoint compromise, weak passwords, device loss and network partitions
 remain risks. Local indexes and explicitly chosen exports may be
 plaintext. File quotas are admission limits, not physical disk bounds.

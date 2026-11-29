@@ -20,7 +20,12 @@ approval; pairing never transfers the account signing key. Explicit
 offline roots sign grants but cannot run a chat listener.
 
 Exchange signed invitations and verify full fingerprints. Configure
-network routes, review the preflight and start the local node.
+network routes, review the preflight and start the local node. Quick
+network setup provides a private IPv4 mDNS LAN preset and a reviewed
+trusted-relay/mailbox import. It can opt in to starting saved settings
+on login. LAN advertisements expose the device ID and local addresses;
+node import must be independently verified. LAN interface changes need a
+restart. Auto-start failure leaves local history available.
 Optional trusted mailboxes, scoped discovery, relay and NAT are explicit
 choices. Do not run two network runtimes on the same device.
 

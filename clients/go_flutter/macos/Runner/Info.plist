@@ -26,6 +26,12 @@
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>$(PRODUCT_COPYRIGHT)</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>MeshLetter uses your local network only when you enable local discovery or configure a trusted connection.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_meshletter._udp</string>
+	</array>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>

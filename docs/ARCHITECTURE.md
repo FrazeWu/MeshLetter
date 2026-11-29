@@ -16,7 +16,13 @@ routing information and local indexes are not uniformly encrypted.
 
 Authenticated TCP/QUIC libp2p links carry signed account messages, device
 snapshots, mutual friend grants and receipts. Optional allowlisted relays
-and scoped discovery aid reachability. Explicit trusted mailboxes spool
+and scoped discovery aid reachability. An opt-in LAN-only preset binds
+private IPv4 listeners selected at startup and uses interface-scoped mDNS
+location hints. Device IDs and private routes are advertised to the LAN;
+no trust is inferred from those advertisements. Both address scope and
+known signed authorization are checked before automatic dials. The LAN
+preset cannot enable public services or NAT. Explicit route retries are
+bounded and back off; interface changes currently require restart. Explicit trusted mailboxes spool
 HPKE-encrypted device envelopes. Account directory and sibling sync are
 opt-in. Files require receiver acceptance, authenticated resumable chunks
 and full-content SHA-256 verification before export. Same-account file

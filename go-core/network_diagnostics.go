@@ -95,6 +95,8 @@ type dialDiagnostic struct {
 	Peer        string
 	State       string
 	LastAttempt int64
+	NextAttempt int64
+	Failures    int
 }
 
 const relayRefreshInterval = 30 * time.Second

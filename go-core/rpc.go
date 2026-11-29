@@ -164,6 +164,37 @@ func (s *rpcSession) dispatch(r rpcRequest) (any, error) {
 		return c.validateNetworkConfig(r.Network)
 	case "runtime":
 		return s.runtime.state(), nil
+	case "start_saved":
+		if s.runtime != nil {
+			return s.runtime.state(), nil
+		}
+		if c.authorityOnly() || c.pendingJoin() {
+			return s.runtime.state(), nil
+		}
+		cfg, e := c.loadNetwork()
+		if e != nil {
+			return nil, e
+		}
+		if !cfg.AutoStart {
+			return s.runtime.state(), nil
+		}
+		mode, e := c.accountModeState()
+		if e != nil {
+			return nil, e
+		}
+		if mode.(map[string]any)["Active"] != true {
+			return nil, fmt.Errorf("device authorization expired or revoked; automatic networking paused")
+		}
+		checked, e := c.validateNetworkConfig(cfg)
+		if e != nil {
+			return nil, e
+		}
+		rt, e := c.startRuntime(s.ctx, checked.Config, nil, func(peer.ID, error) {})
+		if e != nil {
+			return nil, e
+		}
+		s.runtime = rt
+		return rt.state(), nil
 	case "start":
 		if s.runtime != nil {
 			return nil, fmt.Errorf("runtime already running")

@@ -276,7 +276,7 @@ class _ChatScreenState extends State<ChatScreen>
   Json _map(dynamic v) => Map<String, dynamic>.from(v as Map);
   Future<dynamic> _call(String op, [Json args = const {}]) async {
     final engine = _engine!;
-    final mutation = op == 'start' || op == 'stop';
+    final mutation = op == 'start' || op == 'stop' || op == 'start_saved';
     if (mutation) _runtimeRevision++;
     final result = await engine.call(op, args);
     if (mutation && mounted && _engine == engine) {
@@ -351,6 +351,13 @@ class _ChatScreenState extends State<ChatScreen>
                   entry.key: _map(entry.value),
               };
             });
+          }
+          if (mounted && stored['autoStart'] == true) {
+            try {
+              await _call('start_saved');
+            } catch (e) {
+              if (mounted) setState(() => _error = '自动联网失败，仍可离线使用：$e');
+            }
           }
         } catch (e) {
           if (mounted) setState(() => _error = '读取本地设置失败，未自动联网：$e');
@@ -584,6 +591,25 @@ class _ChatScreenState extends State<ChatScreen>
       throw StateError('新配置启动失败，已恢复旧配置：$e');
     }
   }
+
+  Future<void> _quickNetwork() => _action(() async {
+    final config = await showDialog<Json>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) =>
+          QuickNetworkDialog(initial: _network, validate: _validateNetwork),
+    );
+    if (config == null || !mounted) return;
+    await _applyNetwork(config);
+    if (_runtime['Running'] != true) {
+      try {
+        await _call('start', {'network': config});
+      } catch (e) {
+        throw StateError('配置已保存，但网络未启动。仍可离线使用，检查网络后重试：$e');
+      }
+    }
+    await _refresh();
+  });
 
   Future<void> _configure() => _action(() async {
     final draft = await showDialog<Json>(
@@ -1750,7 +1776,9 @@ class _ChatScreenState extends State<ChatScreen>
                       : (running
                             ? (compact
                                   ? '本节点运行中'
-                                  : '本节点运行中 · 直连 $direct · 中继 $relay')
+                                  : (_network['lanDiscovery'] == true
+                                        ? '局域网 · 直连 $direct'
+                                        : '本节点运行中 · 直连 $direct · 中继 $relay'))
                             : (compact ? '可离线排队' : '节点未启动 · 可离线排队')),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -1802,6 +1830,11 @@ class _ChatScreenState extends State<ChatScreen>
                 ),
               ],
             ),
+          IconButton(
+            tooltip: '快速联网',
+            onPressed: _busy || _authorityOnly ? null : _quickNetwork,
+            icon: const Icon(Icons.wifi_find),
+          ),
           IconButton(
             tooltip: '网络配置',
             onPressed: _busy || _authorityOnly ? null : _configure,
@@ -2525,6 +2558,12 @@ class _ChatScreenState extends State<ChatScreen>
         title: _contacts.isEmpty ? '开始安全聊天' : '选择联系人开始聊天',
         description: '交换签名好友邀请，即可在已授权设备间安全聊天。',
         actions: [
+          if (_runtime['Running'] != true)
+            FilledButton.tonalIcon(
+              onPressed: _busy ? null : _quickNetwork,
+              icon: const Icon(Icons.wifi_find),
+              label: const Text('快速联网'),
+            ),
           FilledButton.icon(
             onPressed: _busy ? null : () => _deviceAction('invite_import'),
             icon: const Icon(Icons.person_add_alt),
@@ -3493,6 +3532,12 @@ class _ChatScreenState extends State<ChatScreen>
                     ),
                   ),
                   section('连接与传输'),
+                  item(
+                    Icons.wifi_find,
+                    '快速联网',
+                    '局域网自动连接或导入可信节点配置',
+                    'quick_network',
+                  ),
                   item(Icons.wifi, '网络配置', '监听、可信节点、NAT 穿透', 'network'),
                   item(
                     Icons.monitor_heart_outlined,
@@ -3575,6 +3620,8 @@ class _ChatScreenState extends State<ChatScreen>
     switch (action) {
       case 'updates':
         await _showUpdates();
+      case 'quick_network':
+        await _quickNetwork();
       case 'network':
         await _configure();
       case 'diagnostics':

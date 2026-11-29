@@ -26,6 +26,11 @@ Non-interactive account operations:
 ./meshletter account --dir ./alice run --listen /ip4/127.0.0.1/udp/0/quic-v1
 ```
 
+Use /network-lan to explicitly enable the private IPv4 LAN preset or
+account --dir PATH run --lan-discovery for automation. /autostart on/off
+controls whether saved settings start on interactive login. See the
+terminal guide for privacy, network and interface limitations.
+
 One runtime per device directory. Exchange signed friend invitations and
 verify account fingerprints. Explicit offline signing roots and pending
 joins cannot run chat nodes. Configure only explicitly trusted operators.

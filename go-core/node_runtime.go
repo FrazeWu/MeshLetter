@@ -17,6 +17,8 @@ import (
 )
 
 type networkConfig struct {
+	AutoStart     bool     `json:"autoStart"`
+	LANDiscovery  bool     `json:"lanDiscovery"`
 	Listen        string   `json:"listen"`
 	Connect       []string `json:"connect"`
 	Mailboxes     []string `json:"mailboxes"`
@@ -28,18 +30,20 @@ type networkConfig struct {
 	DiscoverCIDRs []string `json:"discoverCidrs"`
 }
 type nodeRuntime struct {
-	h         host.Host
-	discovery *dht.IpfsDHT
-	cancel    context.CancelFunc
-	unlock    func()
-	workers   sync.WaitGroup
-	closeOnce sync.Once
-	mu        sync.Mutex
-	relays    map[string]relayDiagnostic
-	diag      *networkDiagnostics
-	nat       bool
-	holePunch bool
-	dials     map[string]dialDiagnostic
+	lanStatus     string
+	lanCandidates int
+	h             host.Host
+	discovery     *dht.IpfsDHT
+	cancel        context.CancelFunc
+	unlock        func()
+	workers       sync.WaitGroup
+	closeOnce     sync.Once
+	mu            sync.Mutex
+	relays        map[string]relayDiagnostic
+	diag          *networkDiagnostics
+	nat           bool
+	holePunch     bool
+	dials         map[string]dialDiagnostic
 }
 
 func init() { relayclient.ReserveTimeout = 5 * time.Second }
@@ -49,6 +53,12 @@ func (c *chatProfile) startRuntime(parent context.Context, cfg networkConfig, an
 	}
 	if c.authorityOnly() {
 		return nil, fmt.Errorf("root authority is offline-only")
+	}
+	if e := validateLAN(cfg); e != nil {
+		return nil, e
+	}
+	if cfg.LANDiscovery {
+		cfg.Listen = lanListen
 	}
 	if cfg.Listen == "" {
 		cfg.Listen = "/ip4/127.0.0.1/tcp/0"
@@ -92,6 +102,19 @@ func (c *chatProfile) startRuntime(parent context.Context, cfg networkConfig, an
 		return nil, fmt.Errorf("profile mode changed; reload and retry")
 	}
 	var extra []libp2p.Option
+	var lan *lanPlan
+	if cfg.LANDiscovery {
+		lan, e = planLAN()
+		if e != nil {
+			unlock()
+			return nil, e
+		}
+		for _, ip := range lan.ips {
+			extra = append(extra, libp2p.ListenAddrStrings("/ip4/"+ip+"/udp/0/quic-v1"))
+		}
+		extra = append(extra, libp2p.ConnectionGater(lanGate{lan, c}))
+	}
+
 	var scope *discoveryScope
 	var boot []peer.AddrInfo
 	if len(cfg.Bootstrap) > 0 {
@@ -137,6 +160,17 @@ func (c *chatProfile) startRuntime(parent context.Context, cfg networkConfig, an
 		}
 		r.workers.Go(func() { runDiscoveryWorker(ctx, h, r.discovery, scope, boot, c) })
 	}
+	if lan != nil {
+		server, err := startLANAdvertiser(h, lan)
+		if err != nil {
+			cancel()
+			h.Close()
+			unlock()
+			return nil, fmt.Errorf("LAN discovery unavailable: %w", err)
+		}
+		r.lanStatus = "discovering"
+		r.workers.Go(func() { c.runLAN(ctx, r, lan, server) })
+	}
 	if announce != nil {
 		for _, a := range h.Addrs() {
 			announce("LISTEN", a.String()+"/p2p/"+h.ID().String())
@@ -161,50 +195,15 @@ func (c *chatProfile) startRuntime(parent context.Context, cfg networkConfig, an
 	if len(relays) > 0 {
 		r.workers.Go(func() { c.runRelayFallback(ctx, h, relays) })
 	}
-	r.workers.Go(func() {
-		tick := time.NewTicker(2 * time.Second)
-		defer tick.Stop()
-		for {
-			for _, a := range cfg.Connect {
-				if ctx.Err() != nil {
-					return
-				}
-				r.mu.Lock()
-				v := r.dials[a]
-				v.LastAttempt = time.Now().UnixMilli()
-				v.State = "connecting"
-				r.dials[a] = v
-				r.mu.Unlock()
-				id, e := peer.Decode(v.Peer)
-				if e != nil {
-					v.State = "invalid"
-				} else if !c.canConnect(id) {
-					v.State = "untrusted"
-				} else {
-					attempt, cancel := context.WithTimeout(ctx, 3*time.Second)
-					e = c.connect(attempt, h, a)
-					cancel()
-					if e != nil {
-						v.State = "failed"
-					} else {
-						v.State = "connected"
-					}
-				}
-				r.mu.Lock()
-				r.dials[a] = v
-				r.mu.Unlock()
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-			}
-		}
-	})
+	if len(cfg.Connect) > 0 {
+		r.workers.Go(func() { c.runExplicitDials(ctx, r, cfg.Connect) })
+	}
 	return r, nil
 }
 
 type runtimeState struct {
+	LANStatus                string
+	LANCandidates            int
 	Running                  bool
 	Addresses, Relays, Peers []string
 	Connections              []connectionDiagnostic
@@ -224,6 +223,8 @@ func (r *nodeRuntime) state() runtimeState {
 		out.Addresses = append(out.Addresses, a.String()+"/p2p/"+r.h.ID().String())
 	}
 	r.mu.Lock()
+	out.LANStatus = r.lanStatus
+	out.LANCandidates = r.lanCandidates
 	for _, v := range r.dials {
 		if v.State != "invalid" && v.State != "untrusted" {
 			if id, e := peer.Decode(v.Peer); e == nil {

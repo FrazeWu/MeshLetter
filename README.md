@@ -13,7 +13,8 @@ MeshLetter is an experimental, open-source, decentralized messaging application.
 - Local encrypted accounts; ordinary registration creates an account identity and the first independently keyed device.
 - Explicitly approved additional devices, signed device registries and revocation.
 - Signed contact invitations, one-to-one text messages and recipient-signed delivery receipts.
-- Authenticated peer connections using libp2p TCP or QUIC; optional relay, discovery and NAT traversal.
+- Authenticated peer connections using libp2p TCP or QUIC; optional private-IPv4 LAN discovery, trusted relay, scoped discovery and NAT traversal.
+- Quick network setup and per-account opt-in login auto-start; bounded retries of authorized routes.
 - Encrypted offline message and file spooling through explicitly trusted nodes.
 - File invitations, explicit acceptance, chunk resume and verified file export.
 - Desktop conversations, local nicknames, pinning, unread filters, history search, light/dark themes and responsive layouts.
@@ -79,8 +80,8 @@ The app is locally ad hoc signed, not notarized. Internal identifiers are unchan
 1. Register on each device. New accounts require at least eight password characters; use a long, unique passphrase in practice.
 2. Exchange account IDs through an independently trusted channel.
 3. Create a signed friend invitation and confirm the full account ID on import.
-4. In network settings, configure an authorized reachable peer address or explicitly trusted relay/mailbox. Start the local networking node.
-5. Open the conversation and send a message. Offline delivery requires configured and authorized mailbox infrastructure.
+4. Select Quick network setup. On a shared private IPv4 LAN, confirm LAN discovery on both devices. Alternatively import the relay/mailbox configuration obtained from a verified node operator who has already authorized your device. Review the full node IDs. Advanced settings still allow explicit routes. You can opt in to starting the saved configuration on future logins.
+5. Open the conversation and send a message. Offline delivery requires configured and authorized mailbox infrastructure. LAN discovery broadcasts the device ID and private addresses on selected multicast interfaces; it does not discover or authorize strangers. If the interface changes, restart the network node. Both endpoints must have current signed authorizations.
 
 On the first device, the independently encrypted account signing vault remains local. To link a new device, use the existing-account association flow and explicitly approve its signed pairing request on the signing device. Pairing does not transfer the signing key. Back up the encrypted account directory securely; loss of the signing vault can prevent new authorizations.
 

@@ -18,10 +18,20 @@ type networkPreflight struct {
 
 func (c *chatProfile) validateNetworkConfig(cfg networkConfig) (networkPreflight, error) {
 	out := networkPreflight{Config: cfg, Warnings: []string{}}
-	if c.authorityOnly() {
+	if c.authorityOnly() || c.pendingJoin() {
 		return out, fmt.Errorf("离线根账户不能配置聊天网络")
 	}
 	cfg.Listen = strings.TrimSpace(cfg.Listen)
+	if e := validateLAN(cfg); e != nil {
+		return out, e
+	}
+	if cfg.LANDiscovery {
+		cfg.Listen = lanListen
+		out.Warnings = append(out.Warnings, "局域网模式只监听启动时选出的私有 IPv4 网卡；会在局域网广播本设备 ID 和地址，只连接已有签名授权的设备。切换网络后请重启节点。")
+	}
+	if cfg.AutoStart {
+		out.Warnings = append(out.Warnings, "登录后自动启动已保存的网络配置；退出登录或停止节点仍会停止通信。")
+	}
 	if cfg.Listen == "" {
 		cfg.Listen = "/ip4/127.0.0.1/tcp/0"
 	}

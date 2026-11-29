@@ -78,6 +78,7 @@ func runProfile(args []string) error {
 	limit := f.Int("limit", 30, "history limit")
 	offset := f.Int("offset", 0, "history offset")
 	var routes, mailboxes, relays, boots, cidrs stringsFlag
+	lan := f.Bool("lan-discovery", false, "opt-in private IPv4 LAN discovery; broadcasts device ID")
 	fileRelay := f.Bool("file-relay", false, "opt-in caching and forwarding account file payloads on sibling devices")
 	auto := f.Bool("auto-sync", false, "opt-in account directory and offline sibling sync via explicit mailbox nodes")
 	nat := f.Bool("nat", false, "opt-in NAT port mapping and hole punching when relays configured")
@@ -217,7 +218,18 @@ func runProfile(args []string) error {
 		return printJSON(v)
 	}
 	if cmd == "run" {
-		return runProfileNode(c, *listen, routes, mailboxes, relays, boots, cidrs, *nat, *auto, *fileRelay, *report)
+		if *lan {
+			explicit := false
+			f.Visit(func(flag *flag.Flag) {
+				if flag.Name == "listen" {
+					explicit = true
+				}
+			})
+			if !explicit {
+				*listen = lanListen
+			}
+		}
+		return runProfileNode(c, *listen, routes, mailboxes, relays, boots, cidrs, *nat, *auto, *fileRelay, *report, *lan)
 	}
 	id, e := peer.Decode(*other)
 	if e != nil {
@@ -278,10 +290,10 @@ func runProfile(args []string) error {
 		return fmt.Errorf("operation unavailable in account mode")
 	}
 }
-func runProfileNode(c *chatProfile, listen string, routes, mailboxes, relays, boots, cidrs []string, nat, auto, fileRelay, report bool) error {
+func runProfileNode(c *chatProfile, listen string, routes, mailboxes, relays, boots, cidrs []string, nat, auto, fileRelay, report, lan bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	r, e := c.startRuntime(ctx, networkConfig{Listen: listen, Connect: routes, Mailboxes: mailboxes, Relays: relays, NAT: nat, AutoSync: auto, FileRelay: fileRelay, Bootstrap: boots, DiscoverCIDRs: cidrs}, func(kind, address string) { fmt.Println(kind, address) }, func(p peer.ID, e error) { fmt.Fprintf(os.Stderr, "delivery retry peer=%s: %v\n", p, e) })
+	r, e := c.startRuntime(ctx, networkConfig{LANDiscovery: lan, Listen: listen, Connect: routes, Mailboxes: mailboxes, Relays: relays, NAT: nat, AutoSync: auto, FileRelay: fileRelay, Bootstrap: boots, DiscoverCIDRs: cidrs}, func(kind, address string) { fmt.Println(kind, address) }, func(p peer.ID, e error) { fmt.Fprintf(os.Stderr, "delivery retry peer=%s: %v\n", p, e) })
 	if e != nil {
 		return e
 	}

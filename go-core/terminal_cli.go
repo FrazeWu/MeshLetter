@@ -56,6 +56,8 @@ FILES
   /quota [MAX_BYTES TOTAL_BYTES COUNT]   Show or set local admission limits
 NETWORK (no network started at login)
   /network                          Show saved config
+  /network-lan                      Confirm, save and start private IPv4 LAN discovery
+  /autostart [on|off]                Show or save login auto-connect policy
   /network-config JSON              Validate and save complete config
   /start                            Start node with saved config
   /stop                             Stop node
@@ -225,7 +227,19 @@ func (t *terminalSession) auth(op, root, name, display string) error {
 	if e = t.print(v); e != nil {
 		return e
 	}
-	return t.call(rpcRequest{Op: "account_mode"})
+	if e = t.call(rpcRequest{Op: "account_mode"}); e != nil {
+		return e
+	}
+	// Failed automatic networking must not turn successful local login into
+	// a failed login or destroy access to offline history.
+	state, e := t.rpc.dispatch(rpcRequest{Op: "start_saved"})
+	if e != nil {
+		fmt.Fprintln(t.out, "Automatic connection paused:", strconv.Quote(e.Error()))
+	} else if st, ok := state.(runtimeState); ok && st.Running {
+		fmt.Fprintln(t.out, "Saved network started automatically.")
+		return t.print(st)
+	}
+	return nil
 }
 func (t *terminalSession) signed(r rpcRequest, need bool) error {
 	if need {
@@ -478,6 +492,43 @@ func (t *terminalSession) execute(ctx context.Context, line string) (bool, error
 		return false, fmt.Errorf("contact not found; import a verified invitation first")
 	case "/network":
 		return false, t.call(rpcRequest{Op: "network_load"})
+	case "/autostart":
+		cfg, e := c.loadNetwork()
+		if e != nil {
+			return false, e
+		}
+		if arg == "" {
+			fmt.Fprintln(t.out, "Login auto-start:", cfg.AutoStart)
+			return false, nil
+		}
+		if arg != "on" && arg != "off" {
+			return false, fmt.Errorf("usage: /autostart [on|off]")
+		}
+		if arg == "on" {
+			ok, e := t.confirm("Automatically start the saved network on login (including its configured listeners and trusted services)")
+			if e != nil || !ok {
+				return false, e
+			}
+		}
+		cfg.AutoStart = arg == "on"
+		return false, t.call(rpcRequest{Op: "network_save", Network: cfg})
+	case "/network-lan":
+		if t.rpc.runtime != nil {
+			return false, fmt.Errorf("stop networking first")
+		}
+		ok, e := t.confirm("Replace saved routes with LAN-only discovery; broadcast device ID and private addresses on selected LANs, auto-start after login")
+		if e != nil || !ok {
+			return false, e
+		}
+		prior, e := c.loadNetwork()
+		if e != nil {
+			return false, e
+		}
+		cfg := networkConfig{Listen: lanListen, LANDiscovery: true, AutoStart: true, FileRelay: prior.FileRelay}
+		if _, e = t.rpc.dispatch(rpcRequest{Op: "network_save", Network: cfg}); e != nil {
+			return false, e
+		}
+		return false, t.call(rpcRequest{Op: "start", Network: cfg})
 	case "/network-config":
 		if t.rpc.runtime != nil {
 			return false, fmt.Errorf("stop networking before changing configuration")

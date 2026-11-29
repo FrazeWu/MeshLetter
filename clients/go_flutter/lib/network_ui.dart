@@ -15,6 +15,8 @@ NetworkJson defaultNetworkConfig() => {
   'nat': false,
   'autoSync': false,
   'fileRelay': false,
+  'autoStart': false,
+  'lanDiscovery': false,
 };
 
 const _routeKeys = [
@@ -24,7 +26,7 @@ const _routeKeys = [
   'bootstrap',
   'discoverCidrs',
 ];
-const _boolKeys = ['nat', 'autoSync', 'fileRelay'];
+const _boolKeys = ['nat', 'autoSync', 'fileRelay', 'autoStart', 'lanDiscovery'];
 
 // Reject unsupported fields/types in the advanced editor locally before
 // sending the strict JSON-lines RPC. The Go core validates address semantics.
@@ -89,6 +91,7 @@ class _NetworkConfigDialogState extends State<NetworkConfigDialog> {
   final _routes = {for (final key in _routeKeys) key: TextEditingController()};
   final _json = TextEditingController();
   bool _nat = false, _autoSync = false, _fileRelay = false;
+  bool _autoStart = false, _lanDiscovery = false;
   bool _advanced = false, _checking = false;
   NetworkJson? _checked;
   List<String> _warnings = [];
@@ -108,6 +111,8 @@ class _NetworkConfigDialogState extends State<NetworkConfigDialog> {
     _nat = c['nat'] == true;
     _autoSync = c['autoSync'] == true;
     _fileRelay = c['fileRelay'] == true;
+    _autoStart = c['autoStart'] == true;
+    _lanDiscovery = c['lanDiscovery'] == true;
   }
 
   NetworkJson _draft() => parseNetworkConfig({
@@ -121,6 +126,8 @@ class _NetworkConfigDialogState extends State<NetworkConfigDialog> {
     'nat': _nat,
     'autoSync': _autoSync,
     'fileRelay': _fileRelay,
+    'autoStart': _autoStart,
+    'lanDiscovery': _lanDiscovery,
   });
 
   void _invalidate() {
@@ -230,6 +237,21 @@ class _NetworkConfigDialogState extends State<NetworkConfigDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _switch(
+          '登录后自动联网',
+          '只启动本账户已保存的配置，退出登录会停止。默认关闭。',
+          _autoStart,
+          (v) => _autoStart = v,
+        ),
+        _switch(
+          '局域网自动发现',
+          '只使用私有 IPv4 网卡、已签名授权的好友；会在局域网广播本设备标识和地址。不能与公网节点配置混用。',
+          _lanDiscovery,
+          (v) {
+            _lanDiscovery = v;
+            if (v) _listen.text = '/ip4/127.0.0.1/udp/0/quic-v1';
+          },
+        ),
         _heading('本机监听', '0 表示由系统分配端口。仅本机模式无法接受其他局域网设备主动连接。'),
         DropdownButtonFormField<String>(
           key: ValueKey('listen-preset-$selected'),
@@ -351,7 +373,12 @@ class _NetworkConfigDialogState extends State<NetworkConfigDialog> {
               key: ValueKey('network-checked'),
             ),
             const SizedBox(height: 12),
-            Text('监听：${_checked!['listen']}'),
+            Text(
+              _checked!['lanDiscovery'] == true
+                  ? '监听：私有 IPv4 局域网（启动时选择网卡）'
+                  : '监听：${_checked!['listen']}',
+            ),
+            Text('登录自动联网：${_checked!['autoStart'] == true ? '开启' : '关闭'}'),
             Text(
               '好友地址 ${networkStrings(_checked!['connect']).length} 条 · 中继 ${networkStrings(_checked!['relays']).length} 个 · 留言 ${networkStrings(_checked!['mailboxes']).length} 个',
             ),
@@ -597,6 +624,19 @@ class NetworkStatusDialog extends StatelessWidget {
                   '刷新失败，以下为上次读取的状态，可能已失效。',
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
+              if (config['lanDiscovery'] == true)
+                _section(context, '局域网发现', [
+                  Text(
+                    running
+                        ? (state['LANStatus'] == 'retrying'
+                              ? '发现服务暂时不可用，正在重试'
+                              : '正在发现已授权的局域网设备')
+                        : '节点未启动',
+                  ),
+                  Text(
+                    '已发现可信候选设备：${state['LANCandidates'] ?? 0}。候选不代表已连接或已送达。',
+                  ),
+                ]),
               _section(context, '当前连接', [
                 if (connections.isEmpty) const Text('没有已观察到的连接。'),
                 for (final r in connections)
@@ -704,4 +744,215 @@ class NetworkStatusDialog extends StatelessWidget {
       );
     },
   );
+}
+
+/// User-confirmed presets. Never fetch a remote configuration, trust a
+/// signature implicitly, or combine the LAN-only preset with public routes.
+class QuickNetworkDialog extends StatefulWidget {
+  const QuickNetworkDialog({
+    super.key,
+    required this.initial,
+    required this.validate,
+  });
+  final NetworkJson initial;
+  final Future<NetworkJson> Function(NetworkJson) validate;
+  @override
+  State<QuickNetworkDialog> createState() => _QuickNetworkDialogState();
+}
+
+class _QuickNetworkDialogState extends State<QuickNetworkDialog> {
+  String _mode = 'lan';
+  bool _autoStart = true;
+  bool _checking = false;
+  bool _sync = false;
+  final _descriptor = TextEditingController();
+  NetworkJson? _checked;
+  List<String> _warnings = [];
+  String? _error;
+
+  void _changed() => setState(() {
+    _checked = null;
+    _warnings = [];
+    _error = null;
+  });
+
+  Future<void> _check() async {
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    try {
+      final config = defaultNetworkConfig()
+        ..['autoStart'] = _autoStart
+        ..['fileRelay'] = widget.initial['fileRelay'] == true
+        ..['listen'] = '/ip4/127.0.0.1/udp/0/quic-v1';
+      if (_mode == 'lan') {
+        config['lanDiscovery'] = true;
+      } else {
+        if (utf8.encode(_descriptor.text).length > 24000) {
+          throw const FormatException('节点配置过大');
+        }
+        final raw = jsonDecode(_descriptor.text);
+        if (raw is! Map ||
+            raw.keys.any((k) => k != 'relays' && k != 'mailboxes')) {
+          throw const FormatException('仅支持可信节点提供的 relays 与 mailboxes JSON 字段');
+        }
+        final normalized = parseNetworkConfig(raw);
+        final relays = networkStrings(normalized['relays']);
+        final mailboxes = networkStrings(normalized['mailboxes']);
+        if (relays.isEmpty && mailboxes.isEmpty) {
+          throw const FormatException('至少配置一个可信节点');
+        }
+        config['relays'] = relays;
+        config['mailboxes'] = mailboxes;
+        config['autoSync'] = _sync;
+      }
+      final result = await widget.validate(parseNetworkConfig(config));
+      if (!mounted) return;
+      setState(() {
+        _checked = parseNetworkConfig(result['Config']);
+        _warnings = networkStrings(result['Warnings']);
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('快速联网'),
+    scrollable: true,
+    content: SizedBox(
+      width: 500,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('选择联网方式。确认应用将替换本账户原有网络路由配置；不会修改好友授权。'),
+          if (_checked == null) ...[
+            const SizedBox(height: 12),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(
+                  value: 'lan',
+                  icon: Icon(Icons.wifi),
+                  label: Text('局域网'),
+                ),
+                ButtonSegment(
+                  value: 'trusted',
+                  icon: Icon(Icons.dns_outlined),
+                  label: Text('可信节点'),
+                ),
+              ],
+              selected: {_mode},
+              onSelectionChanged: _checking
+                  ? null
+                  : (v) => setState(() {
+                      _mode = v.first;
+                      _error = null;
+                    }),
+            ),
+            const SizedBox(height: 12),
+            if (_mode == 'lan')
+              const Text(
+                '无需填写地址。仅连接同网段已授权设备；会广播本设备 ID 和地址。不使用公网中继、NAT 映射或留言节点。切换网卡后需重启网络。',
+              )
+            else ...[
+              const Text(
+                '粘贴通过可信渠道从节点管理员获得的配置。节点必须事先允许本设备访问；请独立核验完整节点 ID。该 JSON 本身不是签名授权。',
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const ValueKey('quick-node-config'),
+                controller: _descriptor,
+                enabled: !_checking,
+                maxLines: 5,
+                maxLength: 24000,
+                decoration: const InputDecoration(
+                  labelText: '可信节点配置 JSON',
+                  hintText: '{"relays": [], "mailboxes": []}',
+                ),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('启用账户自动同步'),
+                subtitle: const Text('需要 1–2 个留言节点，节点可见签名账户关系及路由元数据。'),
+                value: _sync,
+                onChanged: _checking ? null : (v) => setState(() => _sync = v),
+              ),
+            ],
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('以后登录后自动联网'),
+              value: _autoStart,
+              onChanged: _checking
+                  ? null
+                  : (v) => setState(() => _autoStart = v),
+            ),
+          ] else ...[
+            const SizedBox(height: 12),
+            Text(
+              _checked!['lanDiscovery'] == true
+                  ? '已检查：仅局域网自动发现'
+                  : '已检查：仅使用指定可信节点',
+            ),
+            for (final key in ['relays', 'mailboxes'])
+              for (final address in networkStrings(_checked![key]))
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: SelectableText('$key: $address'),
+                ),
+            for (final warning in _warnings)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(warning),
+              ),
+            const SizedBox(height: 8),
+            const Text('检查通过不代表远端一定可达。确认后保存配置并启动网络。'),
+          ],
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _checking ? null : () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      if (_checked != null)
+        TextButton(onPressed: _changed, child: const Text('返回修改')),
+      if (_checking)
+        const SizedBox(
+          width: 20,
+          height: 20,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        )
+      else if (_checked == null)
+        FilledButton(
+          key: const ValueKey('quick-network-check'),
+          onPressed: _check,
+          child: const Text('检查配置'),
+        )
+      else
+        FilledButton(
+          key: const ValueKey('quick-network-confirm'),
+          onPressed: () => Navigator.pop(context, _checked),
+          child: const Text('确认联网'),
+        ),
+    ],
+  );
+  @override
+  void dispose() {
+    _descriptor.dispose();
+    super.dispose();
+  }
 }
