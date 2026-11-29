@@ -8,6 +8,20 @@ MeshLetter is an experimental, open-source, decentralized messaging application.
 
 > Developer preview, not a production-secure messenger. Do not use it for sensitive communications or expose infrastructure publicly without review.
 
+## Desktop notifications
+
+On macOS, Settings > Message notifications provides opt-in system
+alerts, per-device do-not-disturb and close-to-background operation.
+Alerts contain only generic text, never the sender or message content.
+Clicking a valid current-session notification opens its conversation.
+Per-contact mute preserves incoming messages and local unread state.
+Dock/menu-bar badges count unmuted unread messages. Closing the window
+keeps the unlocked account running only after explicit opt-in; open or
+quit from the menu bar. Locking the account clears notifications, tokens,
+badges and the status item. Existing unread history does not generate a
+fresh notification storm on login. System permission is required.
+Native Linux/Windows notification integration is not yet implemented.
+
 ## Share an account card or invitation
 
 Open My account card, copy its local MeshLetter link or save a QR PNG.

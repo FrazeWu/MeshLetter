@@ -2,6 +2,16 @@ import Cocoa
 import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
+  private var attention: MeshLetterAttention?
+
+  override func performClose(_ sender: Any?) {
+    if attention?.keepRunning == true {
+      orderOut(sender)
+      return
+    }
+    super.performClose(sender)
+  }
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -16,6 +26,7 @@ class MainFlutterWindow: NSWindow {
     }
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    attention = MeshLetterAttention(window: self, messenger: flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
   }

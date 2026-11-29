@@ -37,6 +37,16 @@ scanned data. Links and QR images can expose signed account relationships
 to their holder; share them only with intended recipients. Existing
 signed grants are not one-time bearer tokens.
 
+Desktop notification settings are sealed by the local account device.
+macOS notifications carry generic content and random session-scoped
+activation handles only. No message preview, sender or account ID is
+passed to the system notification service. Background mode is opt-in
+and deliberately leaves the account unlocked while the process runs;
+it is not a lock-screen credential or a guarantee of delivery during
+sleep. Logout, observed invalid device state and application exit clear
+the active notification state; stale activation tokens cannot select a
+different account. Counts and alert timing may still be observable.
+
 Only unified account devices, pending enrollment and explicit signing
 roots are supported. Former standalone protocols and migration paths
 are not available. No account data is silently deleted.

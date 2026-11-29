@@ -131,6 +131,15 @@ Use /quota for local storage limits. File acceptance remains explicit,
 exports verify content and never overwrite an existing file. The
 core's existing size and offline-spool limits apply.
 
+## Local notification preferences
+
+Use /notifications to inspect the sealed local desktop settings.
+/dnd on and /dnd off toggle the local desktop do-not-disturb policy.
+Select a friend with /use ACCOUNT_ID, then use /mute or /unmute.
+These commands change notification presentation only, not contact trust
+or delivery. The GUI loads these settings at login. The CLI itself
+does not post operating-system notifications or create a tray item.
+
 ## Updates
 
 `meshletter --version` displays the installed SemVer tag;

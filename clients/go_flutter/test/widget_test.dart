@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2pchat_go_client/go_rpc.dart';
+import 'package:p2pchat_go_client/desktop_attention.dart';
 import 'package:p2pchat_go_client/main.dart';
 import 'package:p2pchat_go_client/network_ui.dart';
 
@@ -13,6 +14,7 @@ class FakeEngine implements LocalEngine {
   List<Map<String, dynamic>> fixtureFiles = [];
   Map<String, List<Map<String, dynamic>>> fixtureHistory = {};
   Map<String, dynamic> presentation = {};
+  Map<String, dynamic> notificationPrefs = const NotificationPolicy().toJson();
 
   bool running = false;
   bool rejectNextStart = false;
@@ -71,6 +73,13 @@ class FakeEngine implements LocalEngine {
         return lastConfig;
       case 'file_settings':
         return {};
+      case 'notification_settings':
+        if (args['notifications'] is Map) {
+          notificationPrefs = Map<String, dynamic>.from(
+            args['notifications'] as Map,
+          );
+        }
+        return notificationPrefs;
       case 'conversation_presentation':
         return presentation;
       case 'conversation_present':
@@ -155,11 +164,80 @@ class FakeEngine implements LocalEngine {
   Future<void> close() async {}
 }
 
+class FakeAttention extends NoDesktopAttention {
+  @override
+  bool get supported => true;
+  bool focused = true;
+  bool authorized = true;
+  bool tray = false;
+  String session = '';
+  int count = 0;
+  int requests = 0;
+  final posted = <String>[];
+  final removed = <String>[];
+  void Function(String)? open;
+  @override
+  void setOpenHandler(void Function(String)? callback) {
+    open = callback;
+  }
+
+  @override
+  Future<AttentionStatus> configure(
+    String session,
+    NotificationPolicy policy,
+  ) async {
+    this.session = session;
+    tray = policy.background;
+    return status();
+  }
+
+  @override
+  Future<AttentionStatus> status() async => AttentionStatus(
+    focused: focused,
+    permission: authorized ? 'authorized' : 'notDetermined',
+    tray: tray,
+  );
+  @override
+  Future<AttentionStatus> requestPermission() async {
+    requests++;
+    authorized = true;
+    return status();
+  }
+
+  @override
+  Future<bool> post(String session, String token) async {
+    if (this.session != session) return false;
+    posted.add(token);
+    return true;
+  }
+
+  @override
+  Future<void> remove(String session, List<String> tokens) async {
+    removed.addAll(tokens);
+  }
+
+  @override
+  Future<void> badge(String session, int count) async {
+    if (this.session == session) this.count = count;
+  }
+
+  @override
+  Future<void> clear() async {
+    session = '';
+    tray = false;
+    count = 0;
+  }
+}
+
 Finder field(String label) => find.byWidgetPredicate(
   (w) => w is TextField && w.decoration?.labelText == label,
 );
 
-Future<void> launch(WidgetTester tester, FakeEngine engine) async {
+Future<void> launch(
+  WidgetTester tester,
+  FakeEngine engine, {
+  DesktopAttentionBridge? attention,
+}) async {
   tester.view.physicalSize = const Size(1200, 1000);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
@@ -168,6 +246,7 @@ Future<void> launch(WidgetTester tester, FakeEngine engine) async {
     P2PChatApp(
       initialProfile: '/tmp/new-go-profile',
       engineFactory: () async => engine,
+      attentionBridge: attention,
     ),
   );
   await tester.pumpAndSettle();
@@ -839,6 +918,165 @@ void main() {
       expect(engine.calls.where((c) => c.$1 == 'invite_apply'), isEmpty);
       await tester.tap(find.text('完成'));
       await frame();
+      await cleanup(tester);
+    },
+  );
+  testWidgets(
+    'background unread, muted contact, DND and notification activation are account scoped',
+    (tester) async {
+      const a = 'notification-fixture-alpha', b = 'notification-fixture-bravo';
+      final native = FakeAttention();
+      final engine = FakeEngine()
+        ..fixtureContacts = [
+          {'Peer': a, 'Status': 'active'},
+          {'Peer': b, 'Status': 'active'},
+        ]
+        ..fixtureIndex = [
+          {
+            'Peer': a,
+            'LastTimestamp': 1795940000000,
+            'Unread': 1,
+            'LastRow': 1,
+          },
+        ]
+        ..notificationPrefs = const NotificationPolicy(
+          enabled: true,
+          background: true,
+        ).toJson();
+      void incoming(String p, int row, int unread, String text) {
+        engine.fixtureIndex = [
+          ...engine.fixtureIndex.where((r) => r['Peer'] != p),
+          {
+            'Peer': p,
+            'LastTimestamp': 1795940000000 + row,
+            'Unread': unread,
+            'LastRow': row,
+          },
+        ];
+        engine.fixtureHistory[p] = [
+          {
+            'ID': 'row-$row',
+            'Text': text,
+            'Direction': 'incoming',
+            'Status': 'received',
+            'Timestamp': 1795940000000 + row,
+          },
+        ];
+      }
+
+      Future<void> tick() async {
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      Future<void> frame() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      await launch(tester, engine, attention: native);
+      await tester.enterText(field('密码'), 'test-only-password');
+      await tester.tap(find.text('登录账户'));
+      await frame();
+      expect(native.tray, true);
+      expect(native.posted, isEmpty);
+      await tick();
+      expect(native.count, 1);
+      await tester.tap(find.byKey(const ValueKey('conversation-$a')));
+      await frame();
+      native.focused = false;
+      final reads = engine.calls
+          .where((c) => c.$1 == 'conversation_read')
+          .length;
+      incoming(a, 2, 1, 'hidden incoming');
+      await tick();
+      expect(
+        engine.calls.where((c) => c.$1 == 'conversation_read').length,
+        reads,
+      );
+      expect(native.posted.length, 1);
+      await tick();
+      expect(native.posted.length, 1);
+      incoming(b, 3, 1, 'activate bravo');
+      await tick();
+      expect(native.posted.length, 2);
+      final token = native.posted.last;
+      native.focused = true;
+      native.open!(token);
+      await frame();
+      expect(find.text('activate bravo'), findsWidgets);
+      expect(
+        engine.calls
+            .where((c) => c.$1 == 'history' && c.$2['peer'] == b)
+            .isNotEmpty,
+        true,
+      );
+      await tester.tap(find.byTooltip('更多会话操作'));
+      await frame();
+      await tester.tap(find.text('消息静音'));
+      await frame();
+      expect(engine.notificationPrefs['muted'][b], true);
+      native.focused = false;
+      incoming(b, 4, 1, 'muted incoming');
+      await tick();
+      expect(native.posted.length, 2);
+      await tester.tap(find.byTooltip('设置'));
+      await frame();
+      await tester.ensureVisible(find.text('消息通知'));
+      await tester.tap(find.text('消息通知'));
+      await frame();
+      await tester.tap(find.text('勿扰模式'));
+      await frame();
+      await tester.tap(find.text('保存通知设置'));
+      await frame();
+      expect(engine.notificationPrefs['dnd'], true);
+      incoming(a, 5, 2, 'quiet incoming');
+      await tick();
+      expect(native.posted.length, 2);
+      await tester.tap(find.byTooltip('退出登录'));
+      await frame();
+      expect(native.tray, false);
+      expect(native.count, 0);
+      native.open!(token);
+      await frame();
+      expect(find.text('登录账户'), findsOneWidget);
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets(
+    'notifications require explicit opt in before native permission request',
+    (tester) async {
+      final native = FakeAttention()..authorized = false;
+      Future<void> frame() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      final engine = FakeEngine();
+      await launch(tester, engine, attention: native);
+      await tester.enterText(field('密码'), 'test-only-password');
+      await tester.tap(find.text('登录账户'));
+      await frame();
+      expect(native.requests, 0);
+      expect(native.tray, false);
+      await tester.tap(find.byTooltip('设置'));
+      await frame();
+      await tester.ensureVisible(find.text('消息通知'));
+      await tester.tap(find.text('消息通知'));
+      await frame();
+      await tester.tap(find.text('新消息系统通知'));
+      await frame();
+      expect(native.requests, 0);
+      await tester.tap(find.text('保存通知设置'));
+      await frame();
+      expect(native.requests, 1);
+      expect(engine.notificationPrefs['enabled'], true);
       await cleanup(tester);
     },
   );

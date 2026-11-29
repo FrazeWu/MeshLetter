@@ -18,26 +18,27 @@ import (
 // Local child-process API: JSON lines only over inherited stdin/stdout.
 // No listening socket, no HTTP port, no shell, no credentials in argv.
 type rpcRequest struct {
-	ID           uint64                    `json:"id"`
-	Op           string                    `json:"op"`
-	Dir          string                    `json:"dir,omitempty"`
-	Password     string                    `json:"password,omitempty"`
-	Name         string                    `json:"name,omitempty"`
-	Display      string                    `json:"display,omitempty"`
-	Peer         string                    `json:"peer,omitempty"`
-	Root         string                    `json:"root,omitempty"`
-	OwnContact   string                    `json:"own_contact,omitempty"`
-	Text         string                    `json:"text,omitempty"`
-	Contact      string                    `json:"contact,omitempty"`
-	Path         string                    `json:"path,omitempty"`
-	Message      string                    `json:"message,omitempty"`
-	Transfer     string                    `json:"transfer,omitempty"`
-	Limit        int                       `json:"limit,omitempty"`
-	Offset       int                       `json:"offset,omitempty"`
-	Watermark    int64                     `json:"watermark,omitempty"`
-	Limits       *localFileLimits          `json:"limits,omitempty"`
-	Presentation *conversationPresentation `json:"presentation,omitempty"`
-	Network      networkConfig             `json:"network,omitempty"`
+	ID            uint64                    `json:"id"`
+	Op            string                    `json:"op"`
+	Dir           string                    `json:"dir,omitempty"`
+	Password      string                    `json:"password,omitempty"`
+	Name          string                    `json:"name,omitempty"`
+	Display       string                    `json:"display,omitempty"`
+	Peer          string                    `json:"peer,omitempty"`
+	Root          string                    `json:"root,omitempty"`
+	OwnContact    string                    `json:"own_contact,omitempty"`
+	Text          string                    `json:"text,omitempty"`
+	Contact       string                    `json:"contact,omitempty"`
+	Path          string                    `json:"path,omitempty"`
+	Message       string                    `json:"message,omitempty"`
+	Transfer      string                    `json:"transfer,omitempty"`
+	Limit         int                       `json:"limit,omitempty"`
+	Offset        int                       `json:"offset,omitempty"`
+	Watermark     int64                     `json:"watermark,omitempty"`
+	Limits        *localFileLimits          `json:"limits,omitempty"`
+	Notifications *notificationPreferences  `json:"notifications,omitempty"`
+	Presentation  *conversationPresentation `json:"presentation,omitempty"`
+	Network       networkConfig             `json:"network,omitempty"`
 }
 type rpcResponse struct {
 	ID     uint64 `json:"id"`
@@ -162,6 +163,8 @@ func (s *rpcSession) dispatch(r rpcRequest) (any, error) {
 		return c.saveNetwork(r.Network)
 	case "file_settings":
 		return c.fileSettings(r.Limits)
+	case "notification_settings":
+		return c.notificationSettings(r.Notifications)
 	case "conversation_presentation":
 		return c.conversationPresentation("", nil)
 	case "conversation_index":

@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'go_rpc.dart';
 import 'invite_ui.dart';
+import 'desktop_attention.dart';
 import 'chat_ui.dart';
 import 'network_ui.dart';
 import 'release_version.dart';
@@ -24,10 +25,12 @@ class P2PChatApp extends StatefulWidget {
     this.engineFactory,
     this.initialProfile,
     this.updateController,
+    this.attentionBridge,
   });
   final Future<LocalEngine> Function()? engineFactory;
   final String? initialProfile;
   final UpdateController? updateController;
+  final DesktopAttentionBridge? attentionBridge;
 
   @override
   State<P2PChatApp> createState() => _P2PChatAppState();
@@ -46,6 +49,7 @@ class _P2PChatAppState extends State<P2PChatApp> {
       engineFactory: widget.engineFactory ?? GoRpc.start,
       initialProfile: widget.initialProfile,
       updateController: widget.updateController,
+      attentionBridge: widget.attentionBridge,
       themeMode: _themeMode,
       onThemeChanged: (mode) => setState(() => _themeMode = mode),
     ),
@@ -62,8 +66,10 @@ class ChatScreen extends StatefulWidget {
     this.themeMode = ThemeMode.system,
     this.onThemeChanged,
     this.updateController,
+    this.attentionBridge,
   });
   final UpdateController? updateController;
+  final DesktopAttentionBridge? attentionBridge;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeChanged;
   final Future<LocalEngine> Function() engineFactory;
@@ -139,18 +145,336 @@ class _ChatScreenState extends State<ChatScreen>
   bool _busy = false;
   bool _polling = false;
   bool _ready = false;
+  late final DesktopAttentionBridge _attention;
+  final _attentionLedger = AttentionLedger();
+  NotificationPolicy _notificationPolicy = const NotificationPolicy();
+  AttentionStatus _attentionStatus = const AttentionStatus();
+  String? _attentionSession;
+  String? _notificationTarget;
+  bool _notificationsLoaded = false;
+  int _lastBadge = -1;
+  bool _attentionReady = false;
+
+  bool get _chatVisible {
+    final route = ModalRoute.of(context);
+    return _attentionStatus.focused &&
+        (route == null || route.isCurrent) &&
+        _chatTabs.index == 0 &&
+        !_searchingMessages &&
+        !_busy;
+  }
+
+  bool _muted(String peer) => _notificationPolicy.muted.contains(peer);
+
+  Future<void> _clearAttention() async {
+    _attentionSession = null;
+    _notificationTarget = null;
+    _notificationsLoaded = false;
+    _notificationPolicy = const NotificationPolicy();
+    _attentionLedger.reset();
+    _lastBadge = -1;
+    _attentionStatus = const AttentionStatus();
+    try {
+      await _attention.clear();
+    } catch (_) {}
+  }
+
+  Future<void> _configureAttention() async {
+    if (!_notificationsLoaded ||
+        !_accountMode ||
+        _deviceMode['Active'] != true ||
+        _authorityOnly ||
+        _pendingJoin) {
+      return;
+    }
+    final engine = _engine;
+    if (engine == null) return;
+    final session = attentionToken();
+    _attentionSession = session;
+    _notificationTarget = null;
+    _attentionLedger.clearTokens();
+    _lastBadge = -1;
+    try {
+      final status = await _attention.configure(session, _notificationPolicy);
+      if (mounted && _engine == engine && _attentionSession == session) {
+        setState(() => _attentionStatus = status);
+      }
+    } catch (_) {
+      if (mounted && _engine == engine && _attentionSession == session) {
+        setState(
+          () => _attentionStatus = const AttentionStatus(focused: false),
+        );
+      }
+    }
+  }
+
+  Future<void> _loadAttention() async {
+    final engine = _engine;
+    if (engine == null || !_accountMode || _authorityOnly || _pendingJoin) {
+      return;
+    }
+    try {
+      final policy = NotificationPolicy.fromJson(
+        _map(await engine.call('notification_settings')),
+      );
+      if (!mounted || _engine != engine) return;
+      setState(() {
+        _notificationPolicy = policy;
+        _notificationsLoaded = true;
+      });
+      await _configureAttention();
+    } catch (_) {
+      // Notifications must fail closed without preventing local login.
+      if (mounted && _engine == engine) await _clearAttention();
+    }
+  }
+
+  void _openNotification(String token) {
+    if (!mounted || _engine == null || !_notificationsLoaded) return;
+    final peer = _attentionLedger.take(token);
+    if (peer == null) return;
+    _notificationTarget = peer;
+    _consumeNotificationTarget();
+  }
+
+  void _consumeNotificationTarget() {
+    final peer = _notificationTarget;
+    if (!mounted || peer == null || _busy || _engine == null) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    _notificationTarget = null;
+    if (!_accountMode ||
+        _deviceMode['Active'] != true ||
+        !_contacts.any((c) => c['Peer'] == peer && c['Status'] == 'active')) {
+      return;
+    }
+    _switchConversation(peer);
+    if (_chatTabs.index != 0) _chatTabs.index = 0;
+    setState(() {
+      _searchingMessages = false;
+      _messageSearch.clear();
+    });
+    unawaited(_refresh());
+  }
+
+  Future<void> _observeAttention(
+    LocalEngine engine,
+    Map<String, Json> index,
+    List<Json> contacts,
+    Json mode,
+  ) async {
+    if (!mounted || _engine != engine) return;
+    final eligible = mode['Active'] == true && mode['Enabled'] == true
+        ? {
+            for (final c in contacts)
+              if (c['Status'] == 'active') c['Peer'] as String,
+          }
+        : <String>{};
+    if (mode['Active'] != true || mode['Enabled'] != true) {
+      if (_attentionSession != null) {
+        _attentionSession = null;
+        _notificationTarget = null;
+        _attentionLedger.clearTokens();
+        _lastBadge = -1;
+        try {
+          await _attention.clear();
+        } catch (_) {}
+      }
+    } else if (_notificationsLoaded && _attentionSession == null) {
+      await _configureAttention();
+      if (!mounted || _engine != engine) return;
+    }
+    final session = _attentionSession;
+    final batch = _attentionLedger.observe(
+      index: index,
+      eligible: eligible,
+      policy: _notificationsLoaded
+          ? _notificationPolicy
+          : const NotificationPolicy(),
+      permitted: _attentionStatus.authorized && session != null,
+      visiblePeer: _chatVisible ? _peer : null,
+    );
+    if (session == null || !_notificationsLoaded || !_attention.supported) {
+      return;
+    }
+    bool current() =>
+        mounted && _engine == engine && _attentionSession == session;
+    try {
+      if (batch.remove.isNotEmpty) {
+        await _attention.remove(session, batch.remove);
+      }
+      if (!current()) return;
+      if (_lastBadge != batch.badge) {
+        await _attention.badge(session, batch.badge);
+        if (!current()) return;
+        _lastBadge = batch.badge;
+      }
+      for (final token in batch.post) {
+        if (!current()) return;
+        if (!await _attention.post(session, token)) {
+          _attentionLedger.take(token);
+        }
+      }
+    } catch (_) {
+      // No retry storm or duplicate alert on a failing native API.
+      if (current()) _attentionLedger.clearTokens();
+    }
+  }
+
+  Future<void> _saveNotificationPolicy(
+    NotificationPolicy value, {
+    bool request = false,
+  }) async {
+    final engine = _engine;
+    if (engine == null) return;
+    final saved = NotificationPolicy.fromJson(
+      _map(
+        await engine.call('notification_settings', {
+          'notifications': value.toJson(),
+        }),
+      ),
+    );
+    if (!mounted || _engine != engine) return;
+    setState(() {
+      _notificationPolicy = saved;
+      _notificationsLoaded = true;
+    });
+    await _configureAttention();
+    if (request &&
+        _attention.supported &&
+        saved.enabled &&
+        _attentionStatus.permission == 'notDetermined') {
+      final session = _attentionSession;
+      unawaited(() async {
+        try {
+          final status = await _attention.requestPermission();
+          if (mounted && _engine == engine && _attentionSession == session) {
+            setState(() => _attentionStatus = status);
+          }
+        } catch (_) {}
+      }());
+    }
+    await _refresh();
+  }
+
+  Future<void> _toggleMute(String peer) => _action(() async {
+    if (!_notificationsLoaded) await _loadAttention();
+    if (!_notificationsLoaded) throw StateError('无法读取本账户通知设置');
+    final muted = {..._notificationPolicy.muted};
+    if (!muted.remove(peer)) muted.add(peer);
+    await _saveNotificationPolicy(_notificationPolicy.copyWith(muted: muted));
+  });
+
+  Future<void> _notificationSettings() => _action(() async {
+    if (!_notificationsLoaded) await _loadAttention();
+    if (!_notificationsLoaded) throw StateError('无法读取本账户通知设置');
+    if (!mounted) return;
+    var policy = _notificationPolicy;
+    final result = await showDialog<NotificationPolicy>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Text('消息通知'),
+          scrollable: true,
+          content: SizedBox(
+            width: 500,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!_attention.supported)
+                  const Text('当前平台未接入系统通知及托盘，应用内未读和静音设置仍可使用。'),
+                if (_attention.supported)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.notifications_outlined),
+                    title: const Text('系统通知权限'),
+                    subtitle: Text(switch (_attentionStatus.permission) {
+                      'authorized' => '已授权',
+                      'denied' => '已拒绝，请在 macOS 系统设置 → 通知 → MeshLetter 修改',
+                      'notDetermined' => '未授权，开启后将请求系统权限',
+                      _ => '无法获取系统权限状态',
+                    }),
+                  ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('新消息系统通知'),
+                  subtitle: const Text('只显示“你有一条新消息”，不显示姓名、正文或文件名。'),
+                  value: policy.enabled,
+                  onChanged: _attention.supported
+                      ? (v) =>
+                            update(() => policy = policy.copyWith(enabled: v))
+                      : null,
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('勿扰模式'),
+                  subtitle: const Text('暂停系统消息提醒，保留未读记录与角标。'),
+                  value: policy.dnd,
+                  onChanged: (v) =>
+                      update(() => policy = policy.copyWith(dnd: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('关闭窗口后保持运行'),
+                  subtitle: const Text(
+                    '启用菜单栏入口；账户保持解锁并按已保存配置通信。退出登录或退出应用才会停止。',
+                  ),
+                  value: policy.background,
+                  onChanged: _attention.supported
+                      ? (v) => update(
+                          () => policy = policy.copyWith(background: v),
+                        )
+                      : null,
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.notifications_off_outlined),
+                  title: Text('已静音会话：${policy.muted.length}'),
+                  subtitle: const Text('在具体会话的更多操作中开启或取消静音。'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, policy),
+              child: const Text('保存通知设置'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result != null) await _saveNotificationPolicy(result, request: true);
+  });
+
   Timer? _timer;
   UpdateController? _updates;
 
   @override
   void initState() {
     super.initState();
+    _attention =
+        widget.attentionBridge ??
+        (Platform.isMacOS && widget.initialProfile == null
+            ? MacAttentionBridge()
+            : NoDesktopAttention());
+    _attention.setOpenHandler(_openNotification);
     _chatTabs = TabController(length: 2, vsync: this);
     _chatTabs.addListener(() {
       if (mounted) setState(() {});
       if (_chatTabs.index == 0 && !_busy) unawaited(_refresh());
     });
-    unawaited(_initialize());
+    unawaited(
+      _clearAttention()
+          .then((_) {
+            if (mounted) _attentionReady = true;
+          })
+          .then((_) => _initialize()),
+    );
   }
 
   Future<void> _initializeUpdates(Directory? support) async {
@@ -268,7 +592,10 @@ class _ChatScreenState extends State<ChatScreen>
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        _consumeNotificationTarget();
+      }
     }
   }
 
@@ -338,6 +665,7 @@ class _ChatScreenState extends State<ChatScreen>
         _network = defaultNetworkConfig();
       });
       await _refresh();
+      await _loadAttention();
       if (!_authorityOnly && !_pendingJoin) {
         try {
           final stored = parseNetworkConfig(await _call('network_load'));
@@ -394,6 +722,7 @@ class _ChatScreenState extends State<ChatScreen>
     _timer?.cancel();
     final engine = _engine;
     _engine = null;
+    await _clearAttention();
     await engine?.close();
     if (!mounted) return;
     setState(() {
@@ -466,12 +795,26 @@ class _ChatScreenState extends State<ChatScreen>
         }
       }
       if (!mounted || _engine != engine) return;
+      if (_attention.supported && _attentionReady) {
+        try {
+          final status = await _attention.status();
+          if (mounted && _engine == engine) _attentionStatus = status;
+        } catch (_) {
+          _attentionStatus = const AttentionStatus(focused: false);
+        }
+      } else if (!_attention.supported) {
+        final state = WidgetsBinding.instance.lifecycleState;
+        _attentionStatus = AttentionStatus(
+          focused: state == null || state == AppLifecycleState.resumed,
+        );
+      }
+      if (!mounted || _engine != engine) return;
       // Mark only the watermark observed before retrieving the selected
       // history, never a newly arriving message unseen in this refresh.
       if (selected != null &&
-          _chatTabs.index == 0 &&
-          !_searchingMessages &&
+          _chatVisible &&
           _peer == selected &&
+          messages.isNotEmpty &&
           indexed[selected] != null &&
           (indexed[selected]!['Unread'] as int? ?? 0) > 0) {
         await engine.call('conversation_read', {
@@ -502,6 +845,11 @@ class _ChatScreenState extends State<ChatScreen>
           if (_older.isEmpty) _hasOlder = messages.length >= _historyLimit;
         }
       });
+      if (_accountMode && !_notificationsLoaded && !_busy) {
+        await _loadAttention();
+      }
+      await _observeAttention(engine, indexed, contacts, deviceMode);
+      _consumeNotificationTarget();
     } catch (e) {
       if (mounted && _engine == engine) {
         setState(() => _error = e.toString());
@@ -1305,12 +1653,14 @@ class _ChatScreenState extends State<ChatScreen>
           _messages = [];
           _contacts = [];
           _resetChatPresentation();
+          _attentionLedger.reset();
         }
       });
     } else if (kind == 'mutual' || (kind == 'friend' && _managedAuthority)) {
       _switchConversation(peer);
     }
     await _refresh();
+    if (kind == 'registry' && !registryUpdate) await _loadAttention();
     final reply = result['Code'];
     if (reply is String) {
       await _shareInvite(
@@ -2349,6 +2699,13 @@ class _ChatScreenState extends State<ChatScreen>
                                                     ),
                                               ),
                                             ),
+                                            if (_muted(p))
+                                              Icon(
+                                                Icons
+                                                    .notifications_off_outlined,
+                                                size: 13,
+                                                color: colors.onSurfaceVariant,
+                                              ),
                                             if (_pinned(p))
                                               Icon(
                                                 Icons.push_pin,
@@ -2495,6 +2852,22 @@ class _ChatScreenState extends State<ChatScreen>
                   : () {
                       close?.call();
                       unawaited(_pinContact(peer));
+                    },
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                _muted(peer)
+                    ? Icons.notifications_off_outlined
+                    : Icons.notifications_outlined,
+              ),
+              title: Text(_muted(peer) ? '取消消息静音' : '消息静音'),
+              subtitle: const Text('只影响本设备系统通知，仍接收消息'),
+              onTap: _busy
+                  ? null
+                  : () {
+                      close?.call();
+                      unawaited(_toggleMute(peer));
                     },
             ),
             const Divider(),
@@ -2845,6 +3218,7 @@ class _ChatScreenState extends State<ChatScreen>
                 onSelected: (v) {
                   if (v == 'rename') unawaited(_renameContact(peer));
                   if (v == 'pin') unawaited(_pinContact(peer));
+                  if (v == 'mute') unawaited(_toggleMute(peer));
                   if (v == 'copy') {
                     unawaited(Clipboard.setData(ClipboardData(text: peer)));
                   }
@@ -2857,6 +3231,10 @@ class _ChatScreenState extends State<ChatScreen>
                   PopupMenuItem(
                     value: 'pin',
                     child: Text(_pinned(peer) ? '取消置顶' : '置顶会话'),
+                  ),
+                  PopupMenuItem(
+                    value: 'mute',
+                    child: Text(_muted(peer) ? '取消消息静音' : '消息静音'),
                   ),
                   const PopupMenuItem(
                     value: 'copy',
@@ -3710,6 +4088,15 @@ class _ChatScreenState extends State<ChatScreen>
                           Navigator.pop(ctx, 'theme:${m.first.name}'),
                     ),
                   ),
+                  section('消息与提醒'),
+                  item(
+                    Icons.notifications_outlined,
+                    '消息通知',
+                    _notificationPolicy.dnd
+                        ? '勿扰模式已开启'
+                        : (_notificationPolicy.enabled ? '系统通知已开启' : '系统通知未开启'),
+                    'notifications',
+                  ),
                   section('连接与传输'),
                   item(
                     Icons.wifi_find,
@@ -3797,6 +4184,8 @@ class _ChatScreenState extends State<ChatScreen>
       return;
     }
     switch (action) {
+      case 'notifications':
+        await _notificationSettings();
       case 'updates':
         await _showUpdates();
       case 'quick_network':
@@ -4264,6 +4653,8 @@ class _ChatScreenState extends State<ChatScreen>
   @override
   void dispose() {
     _timer?.cancel();
+    _attention.setOpenHandler(null);
+    unawaited(_clearAttention());
     _updates?.removeListener(_updatesChanged);
     _updates?.dispose();
     _networkSnapshot.dispose();

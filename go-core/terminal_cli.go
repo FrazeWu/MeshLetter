@@ -47,6 +47,9 @@ CONVERSATIONS
   /read                             Mark conversation read through last history snapshot
   /alias NAME                       Set local nickname (empty clears it)
   /pin | /unpin                     Change local conversation pin
+  /mute | /unmute                   Silence selected contact desktop notifications
+  /dnd [on|off]                     Local desktop do-not-disturb policy
+  /notifications                    Show saved desktop notification preferences
   /block | /reopen                  Confirm selected contact policy change
 FILES
   /files                            File transfers
@@ -412,6 +415,22 @@ func (t *terminalSession) execute(ctx context.Context, line string) (bool, error
 		}
 		fmt.Fprintln(t.out, card)
 		return false, nil
+	case "/notifications":
+		return false, t.call(rpcRequest{Op: "notification_settings"})
+	case "/dnd":
+		prefs, e := c.notificationSettings(nil)
+		if e != nil {
+			return false, e
+		}
+		if arg == "" {
+			fmt.Fprintln(t.out, "Desktop do not disturb:", prefs.DND)
+			return false, nil
+		}
+		if arg != "on" && arg != "off" {
+			return false, fmt.Errorf("usage: /dnd [on|off]")
+		}
+		prefs.DND = arg == "on"
+		return false, t.call(rpcRequest{Op: "notification_settings", Notifications: &prefs})
 	case "/devices":
 		return false, t.call(rpcRequest{Op: "device_overview"})
 	case "/pair":
@@ -656,6 +675,17 @@ func (t *terminalSession) execute(ctx context.Context, line string) (bool, error
 			return false, fmt.Errorf("show history first with /history")
 		}
 		return false, t.call(rpcRequest{Op: "conversation_read", Peer: p, Watermark: t.observed})
+	case "/mute", "/unmute":
+		prefs, e := c.notificationSettings(nil)
+		if e != nil {
+			return false, e
+		}
+		if cmd == "/mute" {
+			prefs.Muted[p] = true
+		} else {
+			delete(prefs.Muted, p)
+		}
+		return false, t.call(rpcRequest{Op: "notification_settings", Notifications: &prefs})
 	case "/alias", "/pin", "/unpin":
 		v, e := t.rpc.dispatch(rpcRequest{Op: "conversation_presentation"})
 		if e != nil {

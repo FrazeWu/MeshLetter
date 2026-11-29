@@ -44,6 +44,11 @@ with tempfile.TemporaryDirectory(prefix="meshletter-terminal-") as tmp:
     assert "terminal fixture message" in out and "/literal" in out
     out = run(a, ["/login", pw, "/use " + br, "/pin", "/conversations"])
     assert "Research partner" in out
+    out = run(a, ["/login", pw, "/use " + br, "/mute", "/dnd on", "/notifications"])
+    assert '"dnd": true' in out and br in out and '"muted"' in out
+    out = run(a, ["/login", pw, "/notifications", "/use " + br, "/unmute", "/dnd off"])
+    assert '"dnd": true' in out and '"dnd": false' in out
+
     out = run(d, ["/join " + ar + " second Second device", pw, pw, "/start"], errors=1)
     assert "awaiting account authorization" in out
     pair = invitation(d, ["/pair " + ar + " Second device"])

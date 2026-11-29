@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:p2pchat_go_client/desktop_attention.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:p2pchat_go_client/go_rpc.dart';
@@ -274,5 +276,58 @@ void main() {
       }
     },
     timeout: const Timeout(Duration(minutes: 4)),
+  );
+  testWidgets(
+    'native menu bar, dock badge, background close, and session cleanup',
+    (tester) async {
+      const channel = MethodChannel('org.meshletter/desktop_attention');
+      final bridge = MacAttentionBridge();
+      await bridge.clear();
+      final session = attentionToken();
+      try {
+        final status = await bridge.configure(
+          session,
+          const NotificationPolicy(background: true),
+        );
+        expect(status.tray, true);
+        expect(
+          await bridge.post(session, attentionToken()),
+          false,
+          reason: 'disabled notifications never post',
+        );
+        await bridge.badge(session, 12);
+        final before = await channel.invokeMapMethod<String, dynamic>('status');
+        expect(before?['badge'], 12);
+        expect(before?['tray'], true);
+        expect(
+          await channel.invokeMethod<bool>('fixture_window', {'hide': true}),
+          false,
+        );
+        final hidden = await bridge.status();
+        expect(hidden.focused, false);
+        expect(hidden.tray, true);
+        expect(
+          await channel.invokeMethod<bool>('fixture_window', {'hide': false}),
+          true,
+        );
+        await bridge.clear();
+        final cleared = await channel.invokeMapMethod<String, dynamic>(
+          'status',
+        );
+        expect(cleared?['tray'], false);
+        expect(cleared?['badge'], 0);
+        await bridge.badge(session, 99);
+        expect(
+          (await channel.invokeMapMethod<String, dynamic>('status'))?['badge'],
+          0,
+        );
+        stdout.writeln(
+          'NATIVE_ATTENTION_PASS: real menu bar item, Dock badge, close-to-background and reopen, disabled posting and stale-session rejection. No OS permission requested.',
+        );
+      } finally {
+        await bridge.clear();
+      }
+    },
+    timeout: const Timeout(Duration(seconds: 45)),
   );
 }
