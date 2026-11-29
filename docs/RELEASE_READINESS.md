@@ -126,3 +126,29 @@ release-candidates/rc-95ddb3fb9ab3/. This is not notarized or a production
 release. All external network, mobile, Windows storage/runtime and
 independent security review gates remain unchanged. No production profiles
 were used or modified by the test.
+
+
+## Alpha 7 desktop attention acceptance — 2026-11-29
+
+Source 4dd5532 includes opt-in native macOS notifications, generic
+privacy-preserving content, sealed per-account-device notification
+policy, local mute, DND, Dock badge and menu-bar background mode.
+The first native fixture completed real chat and file tests but AppKit
+terminated on hiding the last window. After lifecycle correction the
+independent signed native runner passed real chat/receipt, file
+consent/export, actual menu-bar item and Dock badge, close-to-background
+and reopen, disabled notification posting and stale-session rejection.
+All 36 Flutter tests, full Go race suite, vet, module verification and
+interactive CLI regression (including mute/DND persistence) passed.
+
+The local corrected candidate is
+release-candidates/v0.1.0-alpha.7-4dd5532/; its Apple Silicon Debug app
+and bundled core pass ad hoc signature verification. The earlier
+alpha.7 candidate is superseded and should not be used. Actual system
+notification banners and clicking in Notification Center need explicit
+OS permission and a manual test; the activation path was exercised
+with an injected native bridge. No notification permission was
+requested by the fixture. Windows/Linux native notifications and tray,
+notarization, license-compliant public binaries, real cross-network
+acceptance and independent security review remain open. No production
+profile was modified.
