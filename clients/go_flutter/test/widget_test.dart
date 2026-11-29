@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2pchat_go_client/go_rpc.dart';
+import 'package:p2pchat_go_client/account_directory.dart';
 import 'package:p2pchat_go_client/desktop_attention.dart';
 import 'package:p2pchat_go_client/main.dart';
 import 'package:p2pchat_go_client/network_ui.dart';
@@ -162,6 +164,52 @@ class FakeEngine implements LocalEngine {
 
   @override
   Future<void> close() async {}
+}
+
+class MemoryAccounts implements AccountDirectory {
+  @override
+  String get profilesPath => '/tmp/meshletter-fixture-profiles';
+  final entries = <String, LocalAccountEntry>{};
+  String? last;
+  @override
+  Future<AccountDirectorySnapshot> load() async =>
+      AccountDirectorySnapshot(entries.values.toList(), last: last);
+  @override
+  Future<void> remember(LocalAccountEntry entry) async {
+    entries[entry.path] = entry;
+    last = entry.path;
+  }
+}
+
+class AccountEngine extends FakeEngine {
+  AccountEngine(this.entry, this.password, {this.closeGate});
+  final LocalAccountEntry entry;
+  final String password;
+  final Future<void>? closeGate;
+  bool closed = false;
+  @override
+  Future<dynamic> call(
+    String op, [
+    Map<String, dynamic> args = const {},
+  ]) async {
+    if (op == 'unlock' || op == 'register_account') {
+      calls.add((op, args));
+      if (args['password'] != password) throw StateError('密码错误');
+      return {
+        'Username': entry.username,
+        'DisplayName': entry.display,
+        'Peer': entry.device,
+      };
+    }
+    return super.call(op, args);
+  }
+
+  @override
+  Future<void> close() async {
+    if (closeGate != null) await closeGate;
+    closed = true;
+    running = false;
+  }
 }
 
 class FakeAttention extends NoDesktopAttention {
@@ -1077,6 +1125,208 @@ void main() {
       await frame();
       expect(native.requests, 1);
       expect(engine.notificationPrefs['enabled'], true);
+      await cleanup(tester);
+    },
+  );
+  testWidgets(
+    'account management switches after old engine closes, isolates drafts, messages and settings',
+    (tester) async {
+      const alice = LocalAccountEntry(
+        path: '/tmp/meshletter-fixture-profiles/alice',
+        username: 'alice',
+        display: 'Alice A',
+        device: 'aliceDevice123',
+      );
+      const bob = LocalAccountEntry(
+        path: '/tmp/meshletter-fixture-profiles/bob',
+        username: 'bob',
+        display: 'Bob B',
+        device: 'bobDevice456',
+      );
+      final store = MemoryAccounts()
+        ..entries[alice.path] = alice
+        ..entries[bob.path] = bob
+        ..last = alice.path;
+      final gate = Completer<void>();
+      final a = AccountEngine(alice, 'alice-password', closeGate: gate.future)
+        ..fixtureContacts = [
+          {'Peer': 'alice-friend', 'Status': 'active'},
+        ]
+        ..fixtureIndex = [
+          {
+            'Peer': 'alice-friend',
+            'LastTimestamp': 1795940000000,
+            'Unread': 4,
+            'LastRow': 9,
+          },
+        ]
+        ..fixtureHistory = {
+          'alice-friend': [
+            {
+              'ID': 'a-message',
+              'Text': 'Alice private history',
+              'Direction': 'incoming',
+              'Status': 'received',
+              'Timestamp': 1795940000000,
+            },
+          ],
+        }
+        ..lastConfig = {...defaultNetworkConfig(), 'autoStart': true}
+        ..notificationPrefs = const NotificationPolicy(
+          enabled: true,
+          background: true,
+        ).toJson();
+      final b = AccountEngine(bob, 'bob-password')
+        ..fixtureContacts = [
+          {'Peer': 'bob-friend', 'Status': 'active'},
+        ]
+        ..fixtureHistory = {
+          'bob-friend': [
+            {
+              'ID': 'b-message',
+              'Text': 'Bob private history',
+              'Direction': 'incoming',
+              'Status': 'received',
+              'Timestamp': 1795940000000,
+            },
+          ],
+        }
+        ..notificationPrefs = const NotificationPolicy(dnd: true).toJson();
+      final native = FakeAttention();
+      var launches = 0;
+      tester.view.physicalSize = const Size(1200, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        P2PChatApp(
+          accountDirectory: store,
+          attentionBridge: native,
+          engineFactory: () async {
+            launches++;
+            return launches == 1 ? a : b;
+          },
+        ),
+      );
+      Future<void> frame() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      Future<void> manage() async {
+        await tester.tap(find.byTooltip('设置'));
+        await frame();
+        await tester.ensureVisible(find.text('账号管理'));
+        await tester.tap(find.text('账号管理'));
+        await frame();
+      }
+
+      await frame();
+      await tester.enterText(field('密码'), 'alice-password');
+      await tester.tap(find.text('登录账户'));
+      await frame();
+      expect(a.running, true);
+      expect(native.tray, true);
+      expect(launches, 1);
+      await tester.tap(find.byKey(const ValueKey('conversation-alice-friend')));
+      await frame();
+      final composer = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == '输入消息，离线时自动排队',
+      );
+      await tester.enterText(composer, 'Alice draft');
+      await manage();
+      expect(find.text('当前账号'), findsOneWidget);
+      expect(find.text('Bob B'), findsOneWidget);
+      await tester.tap(find.text('完成'));
+      await frame();
+      expect(a.closed, false);
+      expect(find.text('Alice draft'), findsOneWidget);
+      await manage();
+      await tester.tap(
+        find.byKey(
+          const ValueKey('switch-account-/tmp/meshletter-fixture-profiles/bob'),
+        ),
+      );
+      await frame();
+      expect(launches, 1);
+      expect(find.text('Alice private history'), findsNothing);
+      expect(find.text('Alice draft'), findsNothing);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '登录账户'))
+            .onPressed,
+        isNull,
+      );
+      gate.complete();
+      await frame();
+      expect(a.closed, true);
+      expect(a.running, false);
+      expect(native.tray, false);
+      expect(tester.widget<TextField>(field('密码')).controller!.text, isEmpty);
+      await tester.enterText(field('密码'), 'bob-password');
+      await tester.tap(find.text('登录账户'));
+      await frame();
+      expect(launches, 2);
+      expect(b.running, false);
+      expect(b.calls.where((c) => c.$1 == 'unlock').single.$2['dir'], bob.path);
+      expect(store.last, bob.path);
+      expect(
+        find.byKey(const ValueKey('conversation-alice-friend')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const ValueKey('conversation-bob-friend')));
+      await frame();
+      expect(find.text('Bob private history'), findsWidgets);
+      expect(tester.widget<TextField>(composer).controller!.text, isEmpty);
+      await manage();
+      await tester.tap(find.text('注册新账号'));
+      await frame();
+      expect(b.closed, true);
+      expect(find.text('注册并登录'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(field('密码（至少 8 个字符）')).controller!.text,
+        isEmpty,
+      );
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets(
+    'remembered account device mismatch cannot open a different session',
+    (tester) async {
+      const expected = LocalAccountEntry(
+        path: '/tmp/meshletter-fixture-profiles/known',
+        username: 'alice',
+        display: 'Alice',
+        device: 'oldDevice123',
+      );
+      const swapped = LocalAccountEntry(
+        path: '/tmp/meshletter-fixture-profiles/known',
+        username: 'mallory',
+        display: 'Mallory',
+        device: 'newDevice456',
+      );
+      final store = MemoryAccounts()
+        ..entries[expected.path] = expected
+        ..last = expected.path;
+      final engine = AccountEngine(swapped, 'fixture-password');
+      await tester.pumpWidget(
+        P2PChatApp(
+          accountDirectory: store,
+          attentionBridge: FakeAttention(),
+          engineFactory: () async => engine,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(field('密码'), 'fixture-password');
+      await tester.tap(find.text('登录账户'));
+      await tester.pumpAndSettle();
+      expect(engine.closed, true);
+      expect(find.textContaining('设备身份不一致'), findsOneWidget);
+      expect(store.entries[expected.path]!.device, expected.device);
+      expect(engine.calls.where((c) => c.$1 == 'start_saved'), isEmpty);
       await cleanup(tester);
     },
   );

@@ -7,6 +7,7 @@ import 'package:p2pchat_go_client/desktop_attention.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:p2pchat_go_client/go_rpc.dart';
+import 'package:p2pchat_go_client/account_directory.dart';
 import 'package:p2pchat_go_client/main.dart';
 import 'package:p2pchat_go_client/network_ui.dart';
 
@@ -334,5 +335,136 @@ void main() {
       }
     },
     timeout: const Timeout(Duration(seconds: 45)),
+  );
+  testWidgets(
+    'native two encrypted account profiles switch through settings and persist the chooser',
+    (tester) async {
+      final root = await Directory.systemTemp.createTemp(
+        'meshletter-native-accounts-',
+      );
+      final directory = FileAccountDirectory(root);
+      final engines = <GoRpc>[];
+      Future<GoRpc> make() async {
+        final e = await GoRpc.start();
+        engines.add(e);
+        return e;
+      }
+
+      final aPath = '${directory.profilesPath}/alice';
+      final bPath = '${directory.profilesPath}/bob';
+      const aPw = 'native-alice-password', bPw = 'native-bob-password';
+      String? aPeer, bPeer;
+      GoRpc? current;
+      try {
+        await directory.load();
+        for (final record in [
+          (aPath, 'alice', 'Alice Native', aPw),
+          (bPath, 'bob', 'Bob Native', bPw),
+        ]) {
+          final e = await make();
+          final profile =
+              await e.call('register_account', {
+                    'dir': record.$1,
+                    'name': record.$2,
+                    'display': record.$3,
+                    'password': record.$4,
+                  })
+                  as Map;
+          await directory.remember(
+            LocalAccountEntry(
+              path: record.$1,
+              username: profile['Username'] as String,
+              display: profile['DisplayName'] as String,
+              device: profile['Peer'] as String,
+            ),
+          );
+          final a = record.$2 == 'alice';
+          if (a) {
+            aPeer = profile['Peer'] as String;
+          } else {
+            bPeer = profile['Peer'] as String;
+          }
+          await e.call('notification_settings', {
+            'notifications': NotificationPolicy(dnd: !a).toJson(),
+          });
+          final config = defaultNetworkConfig()
+            ..['listen'] = a
+                ? '/ip4/127.0.0.1/tcp/0'
+                : '/ip4/127.0.0.1/udp/0/quic-v1';
+          await e.call('network_save', {'network': config});
+          await e.close();
+        }
+        expect(aPeer, isNot(bPeer));
+        await tester.pumpWidget(
+          P2PChatApp(
+            initialProfile: aPath,
+            accountDirectory: directory,
+            attentionBridge: NoDesktopAttention(),
+            engineFactory: () async => current = await make(),
+          ),
+        );
+        await tester.enterText(field('密码'), aPw);
+        await tap(tester, find.text('登录账户'), 'login Alice');
+        await visible(tester, find.text('开始安全聊天'), 'Alice workspace');
+        final old = current!;
+        expect((await old.call('account') as Map)['Peer'], aPeer);
+        await tap(tester, find.byTooltip('设置'), 'settings Alice');
+        await tap(tester, find.text('账号管理'), 'account management');
+        await visible(tester, find.text('Bob Native'), 'Bob entry');
+        await tap(
+          tester,
+          find.byKey(ValueKey('switch-account-$bPath')),
+          'switch to Bob',
+        );
+        await visible(tester, find.text('登录账户'), 'locked before Bob');
+        await expectLater(old.call('account'), throwsA(anything));
+        await tester.enterText(field('密码'), bPw);
+        await tap(tester, find.text('登录账户'), 'login Bob');
+        await visible(tester, find.text('开始安全聊天'), 'Bob workspace');
+        expect((await current!.call('account') as Map)['Peer'], bPeer);
+        expect(
+          (await current!.call('notification_settings') as Map)['dnd'],
+          true,
+        );
+        expect(
+          (await current!.call('network_load') as Map)['listen'],
+          '/ip4/127.0.0.1/udp/0/quic-v1',
+        );
+        expect((await directory.load()).last, bPath);
+        await tap(tester, find.byTooltip('设置'), 'settings Bob');
+        await tap(tester, find.text('账号管理'), 'manage Bob');
+        await tap(
+          tester,
+          find.byKey(ValueKey('switch-account-$aPath')),
+          'switch back Alice',
+        );
+        await visible(tester, find.text('登录账户'), 'locked before Alice');
+        await tester.enterText(field('密码'), aPw);
+        await tap(tester, find.text('登录账户'), 'reopen Alice');
+        await visible(tester, find.text('开始安全聊天'), 'Alice restored');
+        expect((await current!.call('account') as Map)['Peer'], aPeer);
+        expect(
+          (await current!.call('notification_settings') as Map)['dnd'],
+          false,
+        );
+        expect(
+          (await current!.call('network_load') as Map)['listen'],
+          '/ip4/127.0.0.1/tcp/0',
+        );
+        expect((await directory.load()).last, aPath);
+        await tap(tester, find.byTooltip('退出登录'), 'lock final account');
+        await visible(tester, find.text('登录账户'), 'final lock');
+        stdout.writeln(
+          'NATIVE_MULTI_ACCOUNT_PASS: separate real vaults and child processes, settings-driven switch, independent network/notification policies, persistent catalog',
+        );
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        for (final e in engines.reversed) {
+          await e.close();
+        }
+        await root.delete(recursive: true);
+      }
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 }

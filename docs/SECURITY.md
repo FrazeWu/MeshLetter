@@ -52,3 +52,12 @@ roots are supported. Former standalone protocols and migration paths
 are not available. No account data is silently deleted.
 
 See RELEASE_READINESS.md for outstanding security and platform gates.
+
+
+The desktop account chooser is a local, non-authoritative index of
+profile paths, display names, usernames and device fingerprints. It is
+not encrypted but written with private POSIX permissions; it does not
+store passwords, keys or messages. A remembered identity mismatch
+requires re-selection. Actual unlocking always verifies the vault.
+Switching clears session presentation state and waits for the old Go
+child to terminate before unlocking another profile.

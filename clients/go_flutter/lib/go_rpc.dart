@@ -26,6 +26,7 @@ class GoRpc implements LocalEngine {
   final _pending = <int, Completer<dynamic>>{};
   int _next = 0;
   bool _closed = false;
+  Future<void>? _closeFuture;
   Future<void> _writeTail = Future<void>.value();
 
   static Future<GoRpc> start() async {
@@ -111,20 +112,41 @@ class GoRpc implements LocalEngine {
   }
 
   @override
-  Future<void> close() async {
-    if (!_closed) {
+  Future<void> close() {
+    final existing = _closeFuture;
+    if (existing != null) return existing;
+    final future = _shutdown();
+    _closeFuture = future;
+    return future;
+  }
+
+  Future<void> _shutdown() async {
+    try {
+      if (!_closed) {
+        try {
+          await call('lock');
+        } catch (_) {}
+      }
+      _fail('会话已关闭');
       try {
-        await call('lock');
+        await _process.stdin.close().timeout(const Duration(seconds: 5));
       } catch (_) {}
+      try {
+        await _process.exitCode.timeout(const Duration(seconds: 5));
+      } on TimeoutException {
+        _process.kill();
+        try {
+          await _process.exitCode.timeout(const Duration(seconds: 5));
+        } on TimeoutException {
+          if (!Platform.isWindows) _process.kill(ProcessSignal.sigkill);
+          await _process.exitCode.timeout(const Duration(seconds: 5));
+        }
+      }
+    } catch (_) {
+      // Do not unlock another account until termination of the old child is
+      // confirmed. The caller can retry close rather than run two sessions.
+      _closeFuture = null;
+      rethrow;
     }
-    try {
-      await _process.stdin.close();
-    } catch (_) {}
-    try {
-      await _process.exitCode.timeout(const Duration(seconds: 5));
-    } on TimeoutException {
-      _process.kill();
-    }
-    _fail('会话已关闭');
   }
 }

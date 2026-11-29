@@ -55,3 +55,17 @@ P2PCHAT_GO_BIN=/absolute/path/to/meshletter flutter test --no-pub
 
 Only the unified account architecture is supported. Former standalone
 registration, invitation protocols and migration have been removed.
+
+
+## Multiple accounts
+
+Use Settings > Account management. All profiles keep separate vaults,
+network settings, notifications, files and histories. Only one Go
+child is unlocked at a time; switching waits for the old child to exit.
+The local chooser records metadata and last successful login, with
+private POSIX permissions; no credentials are saved. Existing default
+profile directories are discovered. External directory access depends
+on platform permissions and may require re-selection. The chooser is
+not an account recovery mechanism or a migration from the deleted
+standalone architecture. The CLI continues to select profiles using
+--dir.

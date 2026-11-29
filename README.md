@@ -8,6 +8,19 @@ MeshLetter is an experimental, open-source, decentralized messaging application.
 
 > Developer preview, not a production-secure messenger. Do not use it for sensitive communications or expose infrastructure publicly without review.
 
+## Multiple local accounts
+
+Settings > Account management lists local accounts and lets you switch,
+register a new account or add an existing profile directory. Switching
+locks the current session, stops its network and clears notifications
+and in-memory drafts before unlocking the next account with its password.
+Separate account directories and encrypted settings are preserved. The
+last successfully unlocked account is selected on restart. The chooser
+stores local names, paths and device identifiers, not credentials or
+message content; these are display hints, not authentication. A remembered
+device mismatch prevents automatic selection. Re-select an external
+profile directory if its OS access permission is no longer available.
+
 ## Desktop notifications
 
 On macOS, Settings > Message notifications provides opt-in system

@@ -10,6 +10,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'go_rpc.dart';
+import 'account_directory.dart';
+import 'account_management.dart';
 import 'invite_ui.dart';
 import 'desktop_attention.dart';
 import 'chat_ui.dart';
@@ -26,11 +28,13 @@ class P2PChatApp extends StatefulWidget {
     this.initialProfile,
     this.updateController,
     this.attentionBridge,
+    this.accountDirectory,
   });
   final Future<LocalEngine> Function()? engineFactory;
   final String? initialProfile;
   final UpdateController? updateController;
   final DesktopAttentionBridge? attentionBridge;
+  final AccountDirectory? accountDirectory;
 
   @override
   State<P2PChatApp> createState() => _P2PChatAppState();
@@ -50,6 +54,7 @@ class _P2PChatAppState extends State<P2PChatApp> {
       initialProfile: widget.initialProfile,
       updateController: widget.updateController,
       attentionBridge: widget.attentionBridge,
+      accountDirectory: widget.accountDirectory,
       themeMode: _themeMode,
       onThemeChanged: (mode) => setState(() => _themeMode = mode),
     ),
@@ -67,9 +72,11 @@ class ChatScreen extends StatefulWidget {
     this.onThemeChanged,
     this.updateController,
     this.attentionBridge,
+    this.accountDirectory,
   });
   final UpdateController? updateController;
   final DesktopAttentionBridge? attentionBridge;
+  final AccountDirectory? accountDirectory;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeChanged;
   final Future<LocalEngine> Function() engineFactory;
@@ -91,6 +98,13 @@ class _ChatScreenState extends State<ChatScreen>
   String _creationRole = 'unified';
   String? _profilesParent;
   List<String> _knownProfiles = [];
+  AccountDirectory? _accountDirectory;
+  final _accountEntries = <String, LocalAccountEntry>{};
+  String? _activeProfilePath;
+  String? _accountDirectoryWarning;
+  LocalEngine? _closingEngine;
+  int _sessionGeneration = 0;
+
   static const _inviteMaxBytes = 120000;
   final _message = TextEditingController();
   final _conversationSearch = TextEditingController();
@@ -143,7 +157,7 @@ class _ChatScreenState extends State<ChatScreen>
   String? _peer;
   String? _error;
   bool _busy = false;
-  bool _polling = false;
+  int? _pollingGeneration;
   bool _ready = false;
   late final DesktopAttentionBridge _attention;
   final _attentionLedger = AttentionLedger();
@@ -506,49 +520,79 @@ class _ChatScreenState extends State<ChatScreen>
   Future<void> _initialize() async {
     Directory? support;
     try {
+      if (widget.initialProfile == null && widget.accountDirectory == null) {
+        support = await getApplicationSupportDirectory();
+      }
+      _accountDirectory =
+          widget.accountDirectory ??
+          (support == null ? null : FileAccountDirectory(support));
+      _profilesParent = _accountDirectory?.profilesPath;
+      final snapshot = await _discoverProfiles();
       if (widget.initialProfile != null) {
         _profile.text = widget.initialProfile!;
-      } else {
-        support = await getApplicationSupportDirectory();
-        final parent = Directory('${support.path}/profiles');
-        await parent.create(recursive: true);
-        _profilesParent = parent.path;
-        await _discoverProfiles();
-        if (_knownProfiles.isEmpty) _creating = true;
-        _profile.text = _knownProfiles.contains('${parent.path}/default')
-            ? '${parent.path}/default'
+      } else if (_profilesParent != null) {
+        _creating = _knownProfiles.isEmpty;
+        _profile.text =
+            snapshot?.last != null && _knownProfiles.contains(snapshot!.last)
+            ? snapshot.last!
             : (_knownProfiles.isNotEmpty
                   ? _knownProfiles.first
-                  : '${parent.path}/default');
+                  : '$_profilesParent/default');
       }
       if (mounted) {
         setState(() => _ready = true);
         unawaited(_initializeUpdates(support));
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    }
-  }
-
-  Future<void> _discoverProfiles() async {
-    final parent = _profilesParent;
-    if (parent == null) return;
-    final found = <String>[];
-    await for (final entry in Directory(parent).list(followLinks: false)) {
-      if (entry is Directory &&
-          await FileSystemEntity.type(
-                '${entry.path}/go-profile-v1',
-                followLinks: false,
-              ) ==
-              FileSystemEntityType.file) {
-        found.add(entry.path);
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _ready = true;
+        });
       }
     }
-    found.sort();
-    _knownProfiles = found;
   }
 
-  String _profileLabel(String path) => path.split(Platform.pathSeparator).last;
+  Future<AccountDirectorySnapshot?> _discoverProfiles() async {
+    final directory = _accountDirectory;
+    if (directory == null) return null;
+    try {
+      final snapshot = await directory.load();
+      if (!mounted) return null;
+      _accountEntries.addEntries(
+        snapshot.entries.map((e) => MapEntry(e.path, e)),
+      );
+      _knownProfiles = _accountEntries.keys.toList()
+        ..sort((a, b) => _profileLabel(a).compareTo(_profileLabel(b)));
+      _accountDirectoryWarning = null;
+      return snapshot;
+    } catch (_) {
+      if (mounted) _accountDirectoryWarning = '无法读取本地账号列表，可手动选择账号目录；不会覆盖原有列表。';
+      return null;
+    }
+  }
+
+  Future<void> _rememberAccount(String path, Json account) async {
+    final entry = LocalAccountEntry(
+      path: path,
+      username: account['Username'] as String? ?? '',
+      display: account['DisplayName'] as String? ?? '',
+      device: account['Peer'] as String? ?? '',
+    );
+    _accountEntries[path] = entry;
+    if (!_knownProfiles.contains(path)) _knownProfiles.add(path);
+    final directory = _accountDirectory;
+    if (directory == null) return;
+    try {
+      await directory.remember(entry);
+      _accountDirectoryWarning = null;
+    } catch (_) {
+      _accountDirectoryWarning = '账号已登录，但未能保存账号列表。下次可手动选择原账号目录。';
+    }
+  }
+
+  String _profileLabel(String path) =>
+      (_accountEntries[path] ?? LocalAccountEntry(path: path)).chooserLabel;
   String _newProfilePath() {
     final parent = _profilesParent;
     if (parent == null || _customProfile) return _profile.text.trim();
@@ -564,7 +608,8 @@ class _ChatScreenState extends State<ChatScreen>
     final path = await getDirectoryPath();
     if (path == null || !mounted) return;
     setState(() {
-      _profile.text = path;
+      _profile.text = accountPath(path);
+      _password.clear();
       _customProfile = true;
       _creating = false;
     });
@@ -574,7 +619,7 @@ class _ChatScreenState extends State<ChatScreen>
     setState(() {
       _creating = creating;
       _creationRole = 'unified';
-      if (creating && widget.initialProfile == null) _customProfile = false;
+      if (creating && _profilesParent != null) _customProfile = false;
       _error = null;
       _password.clear();
       _passwordConfirm.clear();
@@ -614,6 +659,11 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Future<void> _login(bool register) => _action(() async {
+    if (_engine != null || _account != null) throw StateError('请先退出当前账号');
+    if (_closingEngine != null) {
+      await _closingEngine!.close();
+      _closingEngine = null;
+    }
     final passwordBytes = utf8.encode(_password.text).length;
     if (passwordBytes == 0 ||
         passwordBytes > 512 ||
@@ -632,6 +682,10 @@ class _ChatScreenState extends State<ChatScreen>
       _profile.text = _newProfilePath();
     }
     if (_profile.text.trim().isEmpty) throw StateError('请选择账户目录');
+    final path = accountPath(_profile.text.trim());
+    final expected = !register && !_customProfile
+        ? _accountEntries[path]?.device
+        : null;
     final engine = await widget.engineFactory();
     try {
       final account = _map(
@@ -644,7 +698,7 @@ class _ChatScreenState extends State<ChatScreen>
                 }
               : 'unlock',
           {
-            'dir': _profile.text.trim(),
+            'dir': path,
             'password': _password.text,
             if (register) 'name': _name.text.trim(),
             if (register) 'display': _display.text.trim(),
@@ -657,13 +711,24 @@ class _ChatScreenState extends State<ChatScreen>
         await engine.close();
         return;
       }
+      if (expected != null &&
+          expected.isNotEmpty &&
+          account['Peer'] != expected) {
+        throw StateError('账号目录与上次登录的设备身份不一致。请核对原目录，或重新选择已有账号目录。');
+      }
+      _sessionGeneration++;
+      _pollingGeneration = null;
       setState(() {
         _engine = engine;
         _account = account;
+        _activeProfilePath = path;
+        _profile.text = path;
         _password.clear();
         _passwordConfirm.clear();
         _network = defaultNetworkConfig();
       });
+      await _rememberAccount(path, account);
+      if (!mounted || _engine != engine) return;
       await _refresh();
       await _loadAttention();
       if (!_authorityOnly && !_pendingJoin) {
@@ -713,20 +778,28 @@ class _ChatScreenState extends State<ChatScreen>
         }
       }
     } catch (_) {
-      if (_engine != engine) await engine.close();
+      if (_engine != engine) {
+        _closingEngine = engine;
+        await engine.close();
+        _closingEngine = null;
+      }
       rethrow;
     }
   });
 
-  Future<void> _lock() => _action(() async {
+  Future<void> _lock() => _action(_closeSession);
+  Future<void> _closeSession() async {
     _timer?.cancel();
+    _timer = null;
     final engine = _engine;
     _engine = null;
-    await _clearAttention();
-    await engine?.close();
+    _closingEngine = engine ?? _closingEngine;
+    _sessionGeneration++;
+    _pollingGeneration = null;
     if (!mounted) return;
     setState(() {
       _account = null;
+      _activeProfilePath = null;
       _deviceMode = {'Enabled': false};
       _contacts = [];
       _messages = [];
@@ -740,20 +813,84 @@ class _ChatScreenState extends State<ChatScreen>
       _conversationSearch.clear();
       _resetChatPresentation();
       _older = [];
+      _hasOlder = true;
+      _loadingOlder = false;
       _fileFilter = 'all';
       _chatTabs.index = 0;
       _creating = false;
+      _creationRole = 'unified';
+      _customProfile = false;
+      _name.clear();
+      _display.clear();
       _password.clear();
       _passwordConfirm.clear();
       _joinRoot.clear();
       _message.clear();
     });
+    await _clearAttention();
+    if (_closingEngine != null) {
+      await _closingEngine!.close();
+      _closingEngine = null;
+    }
+  }
+
+  Future<void> _manageAccounts() => _action(() async {
+    final current = _activeProfilePath;
+    if (current == null || _account == null) return;
+    await _discoverProfiles();
+    if (!mounted) return;
+    final choice = await showDialog<AccountManagementChoice>(
+      context: context,
+      builder: (_) => AccountManagementDialog(
+        accounts: _accountEntries.values.toList(),
+        currentPath: current,
+        warning: _accountDirectoryWarning,
+      ),
+    );
+    if (choice == null || !mounted) return;
+    String? selected = choice.path;
+    if (choice.action == AccountManagementAction.import) {
+      final folder = await getDirectoryPath();
+      if (folder == null || !mounted) return;
+      selected = accountPath(folder);
+      if (await FileSystemEntity.type(
+            '$selected${Platform.pathSeparator}go-profile-v1',
+            followLinks: false,
+          ) !=
+          FileSystemEntityType.file) {
+        throw StateError('所选目录不是可识别的 MeshLetter 本地账号目录');
+      }
+    }
+    if (choice.action == AccountManagementAction.switchAccount &&
+        (selected == null ||
+            selected == current ||
+            !_accountEntries.containsKey(selected))) {
+      return;
+    }
+    await _closeSession();
+    if (!mounted) return;
+    setState(() {
+      if (choice.action == AccountManagementAction.register) {
+        _creating = true;
+        _customProfile = _profilesParent == null;
+        _profile.text = _profilesParent == null
+            ? ''
+            : '$_profilesParent/default';
+      } else if (choice.action != AccountManagementAction.lock &&
+          selected != null) {
+        _profile.text = selected;
+        _customProfile = choice.action == AccountManagementAction.import;
+      }
+    });
   });
 
   Future<void> _refresh() async {
     final engine = _engine;
-    if (engine == null || _polling) return;
-    _polling = true;
+    final generation = _sessionGeneration;
+    if (engine == null || _pollingGeneration == generation) return;
+    _pollingGeneration = generation;
+    bool current() =>
+        mounted && _engine == engine && _sessionGeneration == generation;
     final selected = _peer;
     final revision = _runtimeRevision;
     try {
@@ -794,13 +931,15 @@ class _ChatScreenState extends State<ChatScreen>
           } catch (_) {}
         }
       }
-      if (!mounted || _engine != engine) return;
+      if (!current()) return;
       if (_attention.supported && _attentionReady) {
         try {
           final status = await _attention.status();
-          if (mounted && _engine == engine) _attentionStatus = status;
+          if (current()) _attentionStatus = status;
         } catch (_) {
-          _attentionStatus = const AttentionStatus(focused: false);
+          if (current()) {
+            _attentionStatus = const AttentionStatus(focused: false);
+          }
         }
       } else if (!_attention.supported) {
         final state = WidgetsBinding.instance.lifecycleState;
@@ -808,7 +947,7 @@ class _ChatScreenState extends State<ChatScreen>
           focused: state == null || state == AppLifecycleState.resumed,
         );
       }
-      if (!mounted || _engine != engine) return;
+      if (!current()) return;
       // Mark only the watermark observed before retrieving the selected
       // history, never a newly arriving message unseen in this refresh.
       if (selected != null &&
@@ -823,7 +962,7 @@ class _ChatScreenState extends State<ChatScreen>
         });
         indexed[selected] = {...indexed[selected]!, 'Unread': 0};
       }
-      if (!mounted || _engine != engine) return;
+      if (!current()) return;
       setState(() {
         _deviceMode = deviceMode;
         if (_pendingJoin) _joinRoot.text = deviceMode['JoinRoot'] as String;
@@ -848,10 +987,12 @@ class _ChatScreenState extends State<ChatScreen>
       if (_accountMode && !_notificationsLoaded && !_busy) {
         await _loadAttention();
       }
+      if (!current()) return;
       await _observeAttention(engine, indexed, contacts, deviceMode);
+      if (!current()) return;
       _consumeNotificationTarget();
     } catch (e) {
-      if (mounted && _engine == engine) {
+      if (current()) {
         setState(() => _error = e.toString());
         if (revision == _runtimeRevision) {
           _networkSnapshot.value = {
@@ -861,7 +1002,7 @@ class _ChatScreenState extends State<ChatScreen>
         }
       }
     } finally {
-      _polling = false;
+      if (_pollingGeneration == generation) _pollingGeneration = null;
     }
   }
 
@@ -2155,6 +2296,7 @@ class _ChatScreenState extends State<ChatScreen>
                           ? _profile.text
                           : null,
                       decoration: const InputDecoration(labelText: '本地账户'),
+                      isExpanded: true,
                       items: _knownProfiles
                           .map(
                             (path) => DropdownMenuItem(
@@ -2170,9 +2312,12 @@ class _ChatScreenState extends State<ChatScreen>
                           ? null
                           : (v) => setState(() {
                               _profile.text = v!;
+                              _password.clear();
                               _customProfile = false;
                             }),
                     ),
+                  if (_customProfile && !_knownProfiles.contains(_profile.text))
+                    const Text('已选择新的本地账号目录，登录成功后加入列表。'),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
@@ -2197,6 +2342,11 @@ class _ChatScreenState extends State<ChatScreen>
                   secret: true,
                 ),
                 if (_creating) _field(_passwordConfirm, '再次输入密码', secret: true),
+                if (_accountDirectoryWarning != null)
+                  Text(
+                    _accountDirectoryWarning!,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 if (_error != null)
                   Text(
                     _error!,
@@ -2508,7 +2658,7 @@ class _ChatScreenState extends State<ChatScreen>
     } catch (e) {
       if (mounted && _engine == engine) setState(() => _error = e.toString());
     } finally {
-      if (mounted) setState(() => _loadingOlder = false);
+      if (mounted && _engine == engine) setState(() => _loadingOlder = false);
     }
   }
 
@@ -4133,6 +4283,12 @@ class _ChatScreenState extends State<ChatScreen>
                   ),
                   section('账户与隐私'),
                   item(
+                    Icons.manage_accounts_outlined,
+                    '账号管理',
+                    '切换、注册或添加本地账号',
+                    'accounts',
+                  ),
+                  item(
                     Icons.person_add_alt,
                     '导入签名邀请',
                     '通过可信渠道核对完整身份',
@@ -4184,6 +4340,8 @@ class _ChatScreenState extends State<ChatScreen>
       return;
     }
     switch (action) {
+      case 'accounts':
+        await _manageAccounts();
       case 'notifications':
         await _notificationSettings();
       case 'updates':
@@ -4225,6 +4383,11 @@ class _ChatScreenState extends State<ChatScreen>
       bottom: _updateBanner(),
       actions: [
         if (_updates != null) _updateButton(),
+        IconButton(
+          tooltip: '账号管理',
+          onPressed: _busy ? null : _manageAccounts,
+          icon: const Icon(Icons.manage_accounts_outlined),
+        ),
         IconButton(
           tooltip: '退出登录',
           onPressed: _busy ? null : _lock,
@@ -4323,6 +4486,11 @@ class _ChatScreenState extends State<ChatScreen>
       bottom: _updateBanner(),
       actions: [
         if (_updates != null) _updateButton(),
+        IconButton(
+          tooltip: '账号管理',
+          onPressed: _busy ? null : _manageAccounts,
+          icon: const Icon(Icons.manage_accounts_outlined),
+        ),
         IconButton(
           tooltip: '退出登录',
           onPressed: _busy ? null : _lock,
@@ -4662,6 +4830,9 @@ class _ChatScreenState extends State<ChatScreen>
     _chatTabs.dispose();
     final engine = _engine;
     if (engine != null) unawaited(engine.close());
+    if (_closingEngine != null && _closingEngine != engine) {
+      unawaited(_closingEngine!.close());
+    }
     for (final c in [
       _profile,
       _name,
