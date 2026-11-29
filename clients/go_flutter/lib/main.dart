@@ -7,17 +7,26 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'go_rpc.dart';
 import 'chat_ui.dart';
 import 'network_ui.dart';
+import 'release_version.dart';
+import 'update_checker.dart';
 
 void main() => runApp(const P2PChatApp());
 
 class P2PChatApp extends StatefulWidget {
-  const P2PChatApp({super.key, this.engineFactory, this.initialProfile});
+  const P2PChatApp({
+    super.key,
+    this.engineFactory,
+    this.initialProfile,
+    this.updateController,
+  });
   final Future<LocalEngine> Function()? engineFactory;
   final String? initialProfile;
+  final UpdateController? updateController;
 
   @override
   State<P2PChatApp> createState() => _P2PChatAppState();
@@ -35,6 +44,7 @@ class _P2PChatAppState extends State<P2PChatApp> {
     home: ChatScreen(
       engineFactory: widget.engineFactory ?? GoRpc.start,
       initialProfile: widget.initialProfile,
+      updateController: widget.updateController,
       themeMode: _themeMode,
       onThemeChanged: (mode) => setState(() => _themeMode = mode),
     ),
@@ -50,7 +60,9 @@ class ChatScreen extends StatefulWidget {
     this.initialProfile,
     this.themeMode = ThemeMode.system,
     this.onThemeChanged,
+    this.updateController,
   });
+  final UpdateController? updateController;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeChanged;
   final Future<LocalEngine> Function() engineFactory;
@@ -127,6 +139,7 @@ class _ChatScreenState extends State<ChatScreen>
   bool _polling = false;
   bool _ready = false;
   Timer? _timer;
+  UpdateController? _updates;
 
   @override
   void initState() {
@@ -139,12 +152,36 @@ class _ChatScreenState extends State<ChatScreen>
     unawaited(_initialize());
   }
 
+  Future<void> _initializeUpdates(Directory? support) async {
+    // Test fixtures use an explicitly injected controller or no updater.
+    // Normal app launches use app-wide preferences outside any profile.
+    if (!mounted) return;
+    final controller =
+        widget.updateController ??
+        (support == null
+            ? null
+            : UpdateController(
+                preferences: FileUpdatePreferenceStore(
+                  File('${support.path}/update-preferences.json'),
+                ),
+              ));
+    if (controller == null) return;
+    _updates = controller;
+    controller.addListener(_updatesChanged);
+    await controller.initialize(startAutomatic: widget.initialProfile == null);
+  }
+
+  void _updatesChanged() {
+    if (mounted) setState(() {});
+  }
+
   Future<void> _initialize() async {
+    Directory? support;
     try {
       if (widget.initialProfile != null) {
         _profile.text = widget.initialProfile!;
       } else {
-        final support = await getApplicationSupportDirectory();
+        support = await getApplicationSupportDirectory();
         final parent = Directory('${support.path}/profiles');
         await parent.create(recursive: true);
         _profilesParent = parent.path;
@@ -156,7 +193,10 @@ class _ChatScreenState extends State<ChatScreen>
                   ? _knownProfiles.first
                   : '${parent.path}/default');
       }
-      if (mounted) setState(() => _ready = true);
+      if (mounted) {
+        setState(() => _ready = true);
+        unawaited(_initializeUpdates(support));
+      }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     }
@@ -775,7 +815,8 @@ class _ChatScreenState extends State<ChatScreen>
                       if (!code.startsWith('p2pchat:v1:') ||
                           utf8.encode(code).length > _inviteMaxBytes) {
                         update(
-                          () => error = '不是有效的 MeshLetter 邀请代码。旧版 JSON 请使用高级操作。',
+                          () =>
+                              error = '不是有效的 MeshLetter 邀请代码。旧版 JSON 请使用高级操作。',
                         );
                         return;
                       }
@@ -3383,6 +3424,137 @@ class _ChatScreenState extends State<ChatScreen>
     );
   }
 
+  Widget _updateButton() {
+    final newer = _updates?.available;
+    return IconButton(
+      tooltip: newer == null ? '检查更新' : '发现新版本 ${newer.tag}',
+      onPressed: _showUpdates,
+      icon: Badge(
+        isLabelVisible: newer != null,
+        child: const Icon(Icons.system_update_alt),
+      ),
+    );
+  }
+
+  String _updateStatusText(UpdateController updates) =>
+      switch (updates.status) {
+        UpdateStatus.idle => '尚未检查更新',
+        UpdateStatus.checking => '正在检查 GitHub 发布版本…',
+        UpdateStatus.current => '未发现比当前版本更新的适用版本',
+        UpdateStatus.available => '发现新版本 ${updates.available!.tag}',
+        UpdateStatus.noRelease => '暂无适用的公开发布版本',
+        UpdateStatus.failed => '检查失败，可能是网络不可用或 GitHub 限流。请稍后重试。',
+      };
+
+  Future<void> _openReleasePage(Uri uri) async {
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {}
+    await Clipboard.setData(ClipboardData(text: uri.toString()));
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('无法打开浏览器，已复制发布页面链接。')));
+    }
+  }
+
+  Future<void> _showUpdates() async {
+    final updates = _updates;
+    if (updates == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => ListenableBuilder(
+        listenable: updates,
+        builder: (_, _) {
+          final newer = updates.available;
+          final theme = Theme.of(ctx);
+          final checked = updates.lastChecked?.toLocal();
+          final checkedText = checked == null
+              ? null
+              : '${checked.year}-${checked.month.toString().padLeft(2, '0')}-${checked.day.toString().padLeft(2, '0')} '
+                    '${checked.hour.toString().padLeft(2, '0')}:${checked.minute.toString().padLeft(2, '0')}';
+          return AlertDialog(
+            title: const Text('软件更新'),
+            content: SizedBox(
+              width: 390,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '当前版本  v$meshLetterVersion',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 12),
+                    if (updates.status == UpdateStatus.checking)
+                      const LinearProgressIndicator(),
+                    const SizedBox(height: 6),
+                    Text(_updateStatusText(updates)),
+                    if (newer != null && updates.status == UpdateStatus.failed)
+                      Text('上次确认的新版本：${newer.tag}'),
+                    if (checkedText != null)
+                      Text(
+                        '上次检查：$checkedText',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    if (newer != null) ...[
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: () => _openReleasePage(newer.page),
+                        icon: const Icon(Icons.open_in_new),
+                        label: const Text('查看新版本'),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    const Divider(),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('自动检查更新'),
+                      subtitle: const Text('应用启动时及运行期间每 24 小时检查一次'),
+                      value: updates.automatic,
+                      onChanged: updates.ready && !updates.saving
+                          ? (value) => unawaited(updates.setAutomatic(value))
+                          : null,
+                    ),
+                    if (updates.preferenceError != null)
+                      Text(
+                        updates.preferenceError!,
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
+                    Text(
+                      '仅查询公开 GitHub Releases，不发送账户 ID、联系人、消息或密码。不会自动下载或安装。当前为源码预览版，更新请阅读发布说明。',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => _openReleasePage(
+                  Uri.https('github.com', '/FrazeWu/MeshLetter/releases'),
+                ),
+                child: const Text('发布记录'),
+              ),
+              TextButton(
+                onPressed:
+                    updates.ready && updates.status != UpdateStatus.checking
+                    ? () => unawaited(updates.check())
+                    : null,
+                child: const Text('立即检查'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('关闭'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _showSettings() async {
     final account = _account;
     if (account == null) return;
@@ -3518,6 +3690,17 @@ class _ChatScreenState extends State<ChatScreen>
                       'devices',
                     ),
                   item(Icons.logout, '退出登录', '关闭本地账户会话', 'lock'),
+                  if (_updates != null) ...[
+                    section('关于'),
+                    item(
+                      Icons.system_update_alt,
+                      '软件更新',
+                      _updates!.available == null
+                          ? '当前版本 v$meshLetterVersion'
+                          : '发现新版本 ${_updates!.available!.tag}',
+                      'updates',
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -3544,6 +3727,8 @@ class _ChatScreenState extends State<ChatScreen>
       return;
     }
     switch (action) {
+      case 'updates':
+        await _showUpdates();
       case 'network':
         await _configure();
       case 'diagnostics':
@@ -3577,6 +3762,7 @@ class _ChatScreenState extends State<ChatScreen>
     appBar: AppBar(
       title: Text('${account['DisplayName']} · 离线根账户'),
       actions: [
+        if (_updates != null) _updateButton(),
         IconButton(
           tooltip: '退出登录',
           onPressed: _busy ? null : _lock,
@@ -3715,6 +3901,7 @@ class _ChatScreenState extends State<ChatScreen>
     appBar: AppBar(
       title: const Text('关联已有账户'),
       actions: [
+        if (_updates != null) _updateButton(),
         IconButton(
           tooltip: '退出登录',
           onPressed: _busy ? null : _lock,
@@ -3768,7 +3955,12 @@ class _ChatScreenState extends State<ChatScreen>
   @override
   Widget build(BuildContext context) {
     final account = _account;
-    if (account == null) return Scaffold(body: _loginScreen());
+    if (account == null) {
+      return Scaffold(
+        appBar: _updates == null ? null : AppBar(actions: [_updateButton()]),
+        body: _loginScreen(),
+      );
+    }
     if (_authorityOnly) return _rootDashboard(account);
     if (_pendingJoin) return _pendingJoinScreen(account);
     return DefaultTabController(
@@ -3793,6 +3985,7 @@ class _ChatScreenState extends State<ChatScreen>
             ],
           ),
           actions: [
+            if (_updates != null) _updateButton(),
             PopupMenuButton<String>(
               tooltip: '账户与设备授权',
               enabled: !_busy,
@@ -4076,6 +4269,8 @@ class _ChatScreenState extends State<ChatScreen>
   @override
   void dispose() {
     _timer?.cancel();
+    _updates?.removeListener(_updatesChanged);
+    _updates?.dispose();
     _networkSnapshot.dispose();
     _composerFocus.dispose();
     _chatTabs.dispose();

@@ -233,3 +233,43 @@ grants, delivery routes and sync remain subject to existing protocol
 limits and opt-in configuration. Existing standalone identities and
 separate offline authorities remain compatible, without automatic
 identity-changing migration. Offline root creation is an advanced option.
+
+## Update checks
+
+The normal desktop app checks the public MeshLetter release listing on
+startup and every 24 hours while running. Login and messaging do not
+depend on this check. The update button is accessible before login and
+from the chat workspace; Settings > About > Software updates also
+provides manual checking. The app-wide auto-check switch defaults to on
+and persists in update-preferences.json in the application support
+directory (outside the account profiles). Disable it for offline-only
+operation. An already-started request may finish after switching it off.
+
+The checker compares semantic release versions, not publication dates.
+Preview clients can detect newer previews and stable releases; stable
+clients ignore explicitly marked prereleases and prerelease tags.
+Anonymous GitHub REST requests are bounded and unauthenticated. If the
+API is rate-limited or unreachable, preview clients may fall back to the
+same repository's public Releases Atom feed. The feed lacks an explicit
+prerelease flag, so stable clients never use that fallback. Only the
+latest 50 release records (or the entries in the bounded feed) are
+considered. Checks never send account IDs, passwords, contacts or message
+content. GitHub and the network provider can observe ordinary connection
+metadata such as IP address and request timing.
+
+The update checker never downloads, executes or installs code. It opens
+only the fixed repository's canonical release page after a user action.
+This alpha is a source preview: build the selected tag locally. Neither
+an update notice nor a checksum establishes a trusted signed installer.
+
+For each release, update lib/release_version.dart with the exact public
+SemVer tag (without v) and pubspec.yaml with its numeric platform version
+and a monotonically increasing build number. The current release is
+v0.1.0-alpha.2, platform version 0.1.0+2. Run the update tests and the
+optional live diagnostic before tagging:
+
+    flutter test --no-pub test/update_checker_test.dart
+    dart run tool/check_updates.dart
+
+The live diagnostic reads only the public release sources. GitHub
+availability and anonymous rate limits are outside application control.

@@ -20,6 +20,10 @@ MeshLetter is an experimental, open-source, decentralized messaging application.
 
 Offline storage is not a delivery receipt. Delivery is not a remote read receipt. Device approvals and revocations propagate when signed updates reach peers.
 
+## Updates
+
+The desktop client checks GitHub Releases on startup and every 24 hours while running. A new-version indicator opens the release notes; automatic checks can be disabled in Software updates. No account data is sent, and no automatic download or installation is performed. Preview clients also support the public Releases Atom feed when anonymous API access is rate-limited.
+
 ## Platform status
 
 | Platform | Status |
